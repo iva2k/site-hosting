@@ -107,7 +107,11 @@ Use one deploy account per site directory. For example, `a-b.test` and `a.b.test
 `deploy-a-b-test`. Give the second site a dedicated account with `--user NAME`. Setup checks
 the account's authorized keys before changing ownership, permissions or keys. If a gate names
 another directory, setup reports that path and stops. This applies to every mode, including
-`--public-key`, even though it only adds a key.
+`--public-key`, even though it only adds a key. A key from before the gate names no directory, so
+setup won't gate or replace it while the account owns another directory beside the site's.
+
+If `site-hosting add` stops for this reason, run `site-setup.sh` for the new site with `--user NAME`,
+then repeat `add`: it uses the owner of the site's directory.
 
 Running setup again for the same directory resets ownership and modes. Plain setup keeps the
 keys, adds the gate to older `restrict` keys and updates the path if the gate script moved.

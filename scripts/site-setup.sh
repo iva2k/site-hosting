@@ -172,6 +172,7 @@ fi
 # Match command= in the options field, allowing quoted options before it.
 options='^[[:blank:]]*(([^[:blank:]"]|"[^"]*")+,)?'
 gate_command='command="[^"[:blank:]]*/site-deploy-gate\.sh[[:blank:]]+(/[A-Za-z0-9._/-]+)"'
+pre_gate=0
 while IFS= read -r line; do
   [[ $line =~ ^[[:blank:]]*(#|$) ]] && continue
   if [[ $line =~ $options$gate_command ]]; then
@@ -179,7 +180,16 @@ while IFS= read -r line; do
     [ "$target" = "$site_dir" ] ||
       die "$user has a deploy key for $target; choose a dedicated --user for $site_dir"
   fi
+  if [[ $line == 'restrict '* ]]; then pre_gate=1; fi
 done <<< "$keys"
+# A key from before the gate names no directory. Before gating or dropping one,
+# see whether the account also owns another site it could belong to.
+if [ "$pre_gate" = 1 ] &&
+   { [ "$only" = 1 ] || { [ -z "$key_file" ] && [ "$no_gate$new_key" != 10 ]; }; }; then
+  target=$(find "$root_dir/" -mindepth 1 -maxdepth 1 -type d -user "$user" ! -name "$site" -print -quit)
+  [ -z "$target" ] ||
+    die "$user has a deploy key without a gate and also owns $target; choose a dedicated --user for $site_dir"
+fi
 
 if [ -n "$key_file" ]; then
   found=0

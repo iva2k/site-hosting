@@ -159,6 +159,19 @@ cp /tmp/older-keys "$older"
 "$setup" older.test --user deploy-older-test >/dev/null
 rotate_older
 
+# A key from before the gate names no site, so the account's other directory decides.
+"$setup" c-d.test --no-gate >/dev/null
+pregate=/home/deploy-c-d-test/.ssh/authorized_keys
+cp "$pregate" /tmp/pregate-keys
+for mode in "" --new-key; do
+  if message=$("$setup" c.d.test ${mode:+"$mode"} 2>&1 >/dev/null); then exit 1; fi
+  [[ $message == *"also owns /var/www/c-d.test"* ]]
+  cmp "$pregate" /tmp/pregate-keys
+  test ! -e /var/www/c.d.test
+done
+"$setup" c-d.test >/dev/null
+grep -Fq '/site-deploy-gate.sh /var/www/c-d.test"' "$pregate"
+
 # Moving just the gate script repairs the command and preserves both keys.
 echo '#restrict,command="/old/site-deploy-gate.sh /var/www/other.test" disabled' >> "$older"
 cp "$older" /tmp/current-gates
