@@ -127,7 +127,8 @@ fi
 if [ "$keep_user" = 1 ]; then
   [ -n "$key_file" ] || die "--keep-user requires --public-key or --only-key"
   uid=$(id -u "$user" 2>/dev/null || true)
-  [ "$uid" != 0 ] || die "cannot use root as a deploy account"
+  [ "$uid" != 0 ] ||
+    die "cannot use root as a deploy account; to give $site_dir to $default_user, run: sudo $script_dir/site-setup.sh $site"
   if [ -e "$site_dir" ] || [ -L "$site_dir" ]; then
     [ -d "$site_dir" ] && [ ! -L "$site_dir" ] || die "$site_dir is not a real directory"
     [ -n "$uid" ] && [ "$uid" = "$(stat -c %u -- "$site_dir")" ] ||
@@ -156,15 +157,23 @@ if [ -n "$key_file" ]; then
   fi
   found=0
   site_key=0
+  old_key=0
   while IFS= read -r line; do
     # --only-key replaces the entire file. Never adopt an unrelated login
     # just because it owns a directory under /var/www.
     if [ "$keep_user" = 1 ] && [[ ! $line =~ ^[[:space:]]*(#|$) ]]; then
-      [[ $line == "$key_opts "* ]] || die "$user has keys outside the gate for $site_dir"
-      site_key=1
+      case $line in
+        "$key_opts "*) site_key=1 ;;
+        # This script's own keys from before the gate, or from before it moved.
+        'restrict '*|'restrict,command="'*"/site-deploy-gate.sh $site_dir\" "*) old_key=1 ;;
+        *) die "$user has keys outside the gate for $site_dir" ;;
+      esac
     fi
     if [[ $line == "$entry" || $line == "$entry "* ]]; then found=1; fi
   done <<< "$keys"
+  # Only after the loop: a plain run would point another site's key here too.
+  [ "$old_key" = 0 ] ||
+    die "$user has an older key without the current gate; if it belongs to $site, run: sudo $script_dir/site-setup.sh $site --user $user"
   if [ "$keep_user" = 1 ] && [ "$user" != "$default_user" ] && [ "$site_key" = 0 ]; then
     die "no key for $site_dir identifies $user as its deploy user"
   fi

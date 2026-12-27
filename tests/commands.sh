@@ -86,6 +86,22 @@ if "$setup" custom.test --user publisher --keep-user --only-key /tmp/old.pub >/d
 chown publisher /var/www/custom.test
 cmp /home/publisher/.ssh/authorized_keys /tmp/publisher-keys
 
+# A site from before the gate stops with the command that fixes it, which works.
+# Another site's key gets no such advice: that command would redirect it.
+"$setup" older.test --no-gate >/dev/null
+older=/home/deploy-older-test/.ssh/authorized_keys
+rotate_older() { { "$setup" older.test --keep-user --public-key /tmp/new.pub >/dev/null; } 2>&1; }
+cp "$older" /tmp/older-keys
+if message=$(rotate_older); then exit 1; fi
+[[ $message == *"site-setup.sh older.test --user deploy-older-test"* ]]
+cmp "$older" /tmp/older-keys
+printf 'restrict,command="/x/site-deploy-gate.sh /var/www/other.test" %s\n' "$(cat /tmp/old.pub)" >> "$older"
+if message=$(rotate_older); then exit 1; fi
+[[ $message == *"keys outside the gate"* && $message != *"run: sudo"* ]]
+cp /tmp/older-keys "$older"
+"$setup" older.test --user deploy-older-test >/dev/null
+rotate_older
+
 for bad in /tmp/new /dev/null; do
   if "$setup" rotate.test --public-key "$bad"; then exit 1; fi
   test ! -e /var/www/rotate.test
