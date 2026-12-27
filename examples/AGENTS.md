@@ -95,12 +95,15 @@ can read and write and that people edit by hand. Keep to it exactly: a tool pars
   ```
 
 - **Task row:** one line: `* [ ] <id> | P<1-5> | [TAG] ... Title. #### details | <blocked_by ids>`. The checkbox is
-  `[x]` once done. IDs are three-digit numbers and never reused; take the `_next_id` row's ID for a new task and bump
-  that row, which stays the last row of `## Todo`. P1 is the most urgent. Leading tags say the kind: `[FEATURE]`,
-  `[BUG]`, `[OPS]` (server work), `[DOCS]`, `[DESIGN]` (a decision with options), `[HUMAN]` (only the user can do it:
-  an account, a payment, a secret, a sign-in), `[IDEA]`. Everything after ` #### ` is the details, still on the
-  same line: write line breaks as ` / `. `blocked_by` lists the IDs that must be done first, comma-separated. Refer to
-  a task as `[#012]`.
+  `[x]` once done. IDs have at least three digits, padded with zeros (`023`, `123`, `1234`), and are never reused; take
+  the `_next_id` row's ID for a new task and bump that row, which stays the last row of `## Todo`. P1 is the most
+  urgent. Leading tags say the kind: `[FEATURE]`, `[BUG]`, `[OPS]` (server work), `[DOCS]`, `[DESIGN]` (a decision with
+  options), `[HUMAN]` (only the user can do it: an account, a payment, a secret, a sign-in), `[IDEA]`. Everything after
+  ` #### ` is the details, still on the same line: write line breaks as ` / `. `blocked_by` lists the IDs that must be
+  done first, comma-separated.
+- **Task references:** in the text of every `.md` file, a task's title and details included, write a task as `[#023]`,
+  never as a bare `#023`, which editors and renderers take for a CSS color. Only a row's own ID and its `blocked_by` are
+  plain numbers: `023`.
 - **Blockers in other repos:** when a task waits for another repo's task, `blocked_by` lists that task as
   `<name>#<id>`, next to this file's own IDs: `009, example.com#012, owner/repo#034`. `<name>` is the site's main
   domain if the other backlog is a site's, else the repo's `owner/repo`. Always list such a blocker there, not only in
