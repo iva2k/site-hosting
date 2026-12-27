@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import agents, interactive, resource
-from .checks import SHARED, check, conf_current, deployed, privileged, request
+from .checks import SHARED, check, conf_current, deployed, privileged, request, site_owner
 from .sites import Domain, Inventory
 
 
@@ -264,13 +264,27 @@ def dispatch(gh, repo, workflow, sha, push=None):
 def rotate(gh, inventory, d, folder, sha, push):
     repo = d.site["repo"]
     host = inventory.server["host"]
+    try:
+        user = site_owner(Path("/var/www") / d.name)
+    except FileNotFoundError:
+        user = "deploy-" + d.name.replace(".", "-")
     keys = []
     for file in sorted(Path("/etc/ssh").glob("ssh_host_*_key.pub")):
         kind, blob, *_ = file.read_text().split()
         keys.append(f"{host} {kind} {blob}")
     if not keys:
         raise ValueError("missing server SSH host keys")
-    command = [*root_command(), resource("scripts/site-setup.sh"), d.name, "--ssh-host", host]
+    # Pin the account across the deploy. Setup verifies it again before retiring keys.
+    command = [
+        *root_command(),
+        resource("scripts/site-setup.sh"),
+        d.name,
+        "--ssh-host",
+        host,
+        "--user",
+        user,
+        "--keep-user",
+    ]
     key = folder / "deploy"
     run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key)
     public = key.with_suffix(".pub")
@@ -278,7 +292,7 @@ def rotate(gh, inventory, d, folder, sha, push):
     try:
         for name, value in (
             ("SSH_HOST", host),
-            ("SSH_USER", "deploy-" + d.name.replace(".", "-")),
+            ("SSH_USER", user),
             ("SSH_KNOWN_HOSTS", "\n".join(keys)),
             ("SSH_KEY", key.read_text()),
         ):

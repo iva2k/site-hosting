@@ -190,14 +190,24 @@ Edit the conf in the site repo and push. The deploy run warns **Vhost conf not a
 
 Run `site-hosting new-key example.com` with the same login prerequisites as add. It authorizes the
 new public key alongside the old one and removes the others only after a successful deploy of main.
-After an interruption run new-key again to complete rotation. For manual rotation with an external
-ed25519 key, use site-setup.sh --public-key FILE, then --only-key FILE after proving the new key.
+After an interruption run `new-key` again to complete rotation.
+
+`new-key` and a resumed `add` use the owner of `/var/www/example.com` for both key changes and the
+`SSH_USER` secret. A new site defaults to `deploy-example-com`. Before each key change, the CLI
+uses `site-setup.sh --keep-user` to verify ownership and check the account's authorized keys.
+A custom account needs an existing key gated to this site. Rotation stops if any key uses a
+different gate or has none, since retiring old keys replaces the entire authorized keys file.
+
+For manual rotation with an external ed25519 key, use `site-setup.sh --public-key FILE`, then
+`--only-key FILE` after proving the new key. Include the same `--user NAME` on every manual
+command if you chose a custom account. The following command replaces the keys immediately
+and generates a new one for the default account.
 
 ```bash
 sudo /opt/site-hosting/scripts/site-setup.sh example.com --ssh-host <host> --new-key
 ```
 
-This replaces the user's authorized keys with a new key, which gets the gate. Put the new private key in `SSH_KEY`.
+Put the new private key in `SSH_KEY`.
 
 ## What a deploy key can do
 

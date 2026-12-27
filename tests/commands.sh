@@ -68,6 +68,24 @@ code=0
 jq -e '.[0] | .code == 2 and (.message | contains("Permission denied")) and .fix != "sudo -v"' /tmp/report
 chmod 640 "$custom"
 
+# Rotation must not adopt another login, even when it owns the directory.
+reject_user() {
+  if "$setup" "$1" --user "$2" --keep-user --public-key /tmp/new.pub >/dev/null; then exit 1; fi
+}
+cp /home/publisher/.ssh/authorized_keys /tmp/publisher-keys
+reject_user custom.test testoperator
+ln -s /var/www/custom.test /var/www/link.test
+reject_user link.test publisher
+mkdir /var/www/wrong.test
+reject_user wrong.test root
+chown publisher /var/www/wrong.test
+reject_user wrong.test publisher
+chown root /var/www/custom.test
+if "$setup" custom.test --user publisher --keep-user --only-key /tmp/old.pub >/dev/null; then exit 1; fi
+[[ $(stat -c %U /var/www/custom.test) == root ]]
+chown publisher /var/www/custom.test
+cmp /home/publisher/.ssh/authorized_keys /tmp/publisher-keys
+
 for bad in /tmp/new /dev/null; do
   if "$setup" rotate.test --public-key "$bad"; then exit 1; fi
   test ! -e /var/www/rotate.test

@@ -26,6 +26,7 @@ root_dir=/var/www
 web_group=www-data
 site=""
 user=""
+keep_user=0
 ssh_host=""
 ssh_port=22
 new_key=0
@@ -49,6 +50,7 @@ Options:
                      SSH_HOST secret (default: <site>)
   --ssh-port PORT    SSH port, if not 22
   --user NAME        deploy user (default: deploy-<site>, dots as dashes)
+  --keep-user        for automated key rotation, verify the owner and site keys
   --root DIR         parent directory of sites (default: $root_dir)
   --new-key          replace the user's authorized keys with a new key
   --public-key FILE  add one ed25519 public key (- for stdin)
@@ -72,6 +74,7 @@ while [ $# -gt 0 ]; do
     --ssh-host) need "$@"; ssh_host=$2; shift 2 ;;
     --ssh-port) need "$@"; ssh_port=$2; shift 2 ;;
     --user)     need "$@"; user=$2; shift 2 ;;
+    --keep-user) keep_user=1; shift ;;
     --root)     need "$@"; root_dir=$2; shift 2 ;;
     --new-key)  new_key=1; shift ;;
     --public-key|--only-key)
@@ -89,7 +92,8 @@ done
 
 [ -n "$site" ] || { usage >&2; exit 2; }
 [[ $site =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "not a valid site name: $site"
-user=${user:-deploy-${site//./-}}
+default_user=deploy-${site//./-}
+user=${user:-$default_user}
 [[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] ||
   die "not a valid user name (a-z, 0-9, _ and -, at most 32 characters): $user; pick one with --user"
 [[ $ssh_port =~ ^[0-9]{1,5}$ ]] || die "not a valid port: $ssh_port"
@@ -120,6 +124,18 @@ else
   key_opts="restrict,command=\"$gate $site_dir\""
 fi
 # Validate before changing anything, including creating a user.
+if [ "$keep_user" = 1 ]; then
+  [ -n "$key_file" ] || die "--keep-user requires --public-key or --only-key"
+  uid=$(id -u "$user" 2>/dev/null || true)
+  [ "$uid" != 0 ] || die "cannot use root as a deploy account"
+  if [ -e "$site_dir" ] || [ -L "$site_dir" ]; then
+    [ -d "$site_dir" ] && [ ! -L "$site_dir" ] || die "$site_dir is not a real directory"
+    [ -n "$uid" ] && [ "$uid" = "$(stat -c %u -- "$site_dir")" ] ||
+      die "$site_dir must still belong to $user"
+  elif [ "$user" != "$default_user" ] || [ "$only" = 1 ]; then
+    die "$site_dir is missing"
+  fi
+fi
 if [ -n "$key_file" ]; then
   [ "$new_key$no_gate" = 00 ] || die "external keys require the gate and exclude --new-key"
   if [ "$key_file" = - ]; then key_file=/dev/stdin; fi
@@ -139,9 +155,19 @@ if [ -n "$key_file" ]; then
     fi
   fi
   found=0
+  site_key=0
   while IFS= read -r line; do
+    # --only-key replaces the entire file. Never adopt an unrelated login
+    # just because it owns a directory under /var/www.
+    if [ "$keep_user" = 1 ] && [[ ! $line =~ ^[[:space:]]*(#|$) ]]; then
+      [[ $line == "$key_opts "* ]] || die "$user has keys outside the gate for $site_dir"
+      site_key=1
+    fi
     if [[ $line == "$entry" || $line == "$entry "* ]]; then found=1; fi
   done <<< "$keys"
+  if [ "$keep_user" = 1 ] && [ "$user" != "$default_user" ] && [ "$site_key" = 0 ]; then
+    die "no key for $site_dir identifies $user as its deploy user"
+  fi
   [ "$only" = 0 ] || [ "$found" = 1 ] || die "key is not authorized with this gate"
 fi
 # Commands below run as the deploy user, who may not be able to read the

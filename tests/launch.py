@@ -23,6 +23,7 @@ class GitHub:
         self.sha = None
         self.env = False
         self.secrets = set()
+        self.ssh_user = None
         self.events = []
         self.fail = None
 
@@ -49,6 +50,8 @@ class GitHub:
         if args[0] == "secret":
             assert self.env and data
             self.secrets.add(args[2])
+            if args[2] == "SSH_USER":
+                self.ssh_user = data.decode()
         if args[:2] == ("run", "list"):
             return json.dumps(self.events)
         if args[0] == "workflow":
@@ -112,6 +115,53 @@ class Launch(unittest.TestCase):
         finally:
             self.assertNotIn("PRIVATE KEY", log.getvalue())
             self.assertFalse(Path(directory).exists())
+
+    def test_custom_deploy_user(self):
+        # commands.sh prepared this site with --user and an old gated key.
+        self.inv = parse(Path("/tmp/custom.yaml").read_text())
+        self.domain = self.inv.primary("custom.test")
+        self.options.domain = self.domain.name
+        self.gh.exists = True
+        directory = Path("/var/www/custom.test")
+        auth = Path("/home/publisher/.ssh/authorized_keys")
+        old = auth.read_text()
+        self.assertTrue(old.strip())
+        event = self.gh.event
+        pending = []
+
+        def deploy(kind):
+            self.assertEqual(directory.owner(), "publisher")
+            self.assertEqual(self.gh.ssh_user, "publisher")
+            self.assertIn(old, auth.read_text())
+            pending.append(auth.read_text().splitlines()[-1])
+            self.assertNotIn(pending[-1], old)
+            event(kind)
+
+        with patch.object(self.gh, "event", deploy):
+            # Resume add with an empty repository, then retry rotation itself.
+            self.gh.fail = ("run", "watch")
+            for command in ("add", "new-key"):
+                self.options.command = command
+                with self.assertRaisesRegex(ValueError, "stopped"):
+                    self.launch()
+                self.assertIn(old, auth.read_text())
+                self.assertIn(pending[-1], auth.read_text())
+            self.gh.fail = None
+            self.assertEqual(self.launch(), 0)
+        self.assertEqual(len(set(pending)), 3)
+        self.assertEqual(auth.read_text().splitlines(), [pending[-1]])
+        self.assertEqual(directory.owner(), "publisher")
+        self.assertFalse(Path("/home/deploy-custom-test").exists())
+
+    def test_new_site_default_user(self):
+        self.inv = parse(
+            "server: {host: server}\ndomains:\n - {name: fresh.test, site: {name: Test, repo: test/site}}"
+        )
+        self.domain = self.inv.primary("fresh.test")
+        self.options.domain = self.domain.name
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(self.gh.ssh_user, "deploy-fresh-test")
+        self.assertEqual(Path("/var/www/fresh.test").owner(), "deploy-fresh-test")
 
     def test_sudo_retry_empty_repo(self):
         run = subprocess.run
