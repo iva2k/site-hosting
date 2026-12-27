@@ -96,8 +96,42 @@ if message=$("$setup" a.b.test --user root --keep-user --public-key /tmp/new.pub
 cmp "$collision" /tmp/collision-keys
 [[ $(stat -c %U /var/www/a.b.test) == root ]]
 
+# Every setup mode must refuse before changing even the destination's modes.
+reject_reuse() {
+  local auth=$1 original=$2 target=$3 mode message before
+  shift 3
+  local cmd=("$setup" "$@")
+  cp "$auth" /tmp/before-keys
+  before=$(stat -c '%u:%g:%a' "$original" "$target")
+  for mode in plain --new-key --public-key --only-key --no-gate; do
+    local args=()
+    case $mode in
+      plain) ;;
+      --public-key|--only-key) args=("$mode" /tmp/new.pub) ;;
+      *) args=("$mode") ;;
+    esac
+    if message=$("${cmd[@]}" "${args[@]}" 2>&1 >/dev/null); then exit 1; fi
+    [[ $message == *"$original"* && $message == *"dedicated --user"* ]]
+    cmp "$auth" /tmp/before-keys
+    [[ $(stat -c '%u:%g:%a' "$original" "$target") == "$before" ]]
+  done
+}
+reject_reuse "$collision" /var/www/a-b.test /var/www/a.b.test a.b.test
+
+# Simulate a shared account from an older setup. The requested key is already
+# authorized for shared.test, so --only-key would otherwise drop custom.test.
+publisher=/home/publisher/.ssh/authorized_keys
+mkdir /var/www/shared.test
+printf 'restrict,command="/repo/scripts/site-deploy-gate.sh /var/www/shared.test" %s\n' "$(cat /tmp/new.pub)" > "$publisher"
+cat /tmp/publisher-keys >> "$publisher"
+reject_reuse "$publisher" /var/www/custom.test /var/www/shared.test shared.test --user publisher
+cp /tmp/publisher-keys "$publisher"
+
 # Both recovery hints must target the original site tree.
 mkdir -p /srv/sites/rooted.test
+if "$setup" a-b.test --root /srv/sites >/dev/null 2>&1; then exit 1; fi
+test ! -e /srv/sites/a-b.test
+cmp "$collision" /tmp/collision-keys
 if message=$("$setup" rooted.test --root /srv/sites --user root --keep-user --public-key /tmp/new.pub 2>&1); then exit 1; fi
 [[ $message == *"run: sudo /repo/scripts/site-setup.sh rooted.test --root /srv/sites" ]]
 "$setup" legacy.test --root /srv/sites --user legacy --no-gate >/dev/null
@@ -120,10 +154,17 @@ if message=$(rotate_older); then exit 1; fi
 cmp "$older" /tmp/older-keys
 printf 'restrict,command="/x/site-deploy-gate.sh /var/www/other.test" %s\n' "$(cat /tmp/old.pub)" >> "$older"
 if message=$(rotate_older); then exit 1; fi
-[[ $message == *"keys outside the gate"* && $message != *"run: sudo"* ]]
+[[ $message == *"/var/www/other.test"* && $message == *"--user"* && $message != *"run: sudo"* ]]
 cp /tmp/older-keys "$older"
 "$setup" older.test --user deploy-older-test >/dev/null
 rotate_older
+
+# Moving just the gate script repairs the command and preserves both keys.
+echo '#restrict,command="/old/site-deploy-gate.sh /var/www/other.test" disabled' >> "$older"
+cp "$older" /tmp/current-gates
+sed 's|/repo/scripts/site-deploy-gate.sh|/old/site-deploy-gate.sh|g' /tmp/current-gates > "$older"
+"$setup" older.test >/dev/null
+cmp "$older" /tmp/current-gates
 
 for bad in /tmp/new /dev/null; do
   if "$setup" rotate.test --public-key "$bad"; then exit 1; fi

@@ -103,7 +103,18 @@ sudo /opt/site-hosting/scripts/site-setup.sh example.com --ssh-host <host>
 - generates an SSH key and authorizes it with `restrict`, which turns off forwarding and terminals, and with `site-deploy-gate.sh` as its forced command, so the key can upload into `/var/www/example.com` and do nothing else (see [What a deploy key can do](#what-a-deploy-key-can-do)). It prints the private key once and doesn't store it.
 - prints the server's host keys as `known_hosts` lines.
 
-Running it again is safe. It resets ownership and modes, keeps the existing key, and puts the gate on that key if it has none.
+Use one deploy account per site directory. For example, `a-b.test` and `a.b.test` both default to
+`deploy-a-b-test`. Give the second site a dedicated account with `--user NAME`. Setup checks
+the account's authorized keys before changing ownership, permissions or keys. If a gate names
+another directory, setup reports that path and stops. This applies to every mode, including
+`--public-key`, even though it only adds a key.
+
+Running setup again for the same directory resets ownership and modes. Plain setup keeps the
+keys, adds the gate to older `restrict` keys and updates the path if the gate script moved.
+Changing `--root` changes the destination. To move a site, prepare the new directory with a
+separate deploy account and key, update `deploy_path`, `SSH_USER` and `SSH_KEY`, then verify a
+deploy to the new directory before retiring the old account. Setup never retargets a gated
+key to a different directory.
 
 ### 2. Add the secrets in GitHub
 
@@ -198,9 +209,8 @@ uses `site-setup.sh --keep-user` to verify ownership and check the account's aut
 A custom account needs an existing key gated to this site. Rotation stops if any key uses a
 different gate or has none, since retiring old keys replaces the entire authorized keys file.
 If root owns the directory, rotation suggests a setup command only when the default account
-name is valid and unused. Two sites such as `a-b.test` and `a.b.test` have the same default
-account name. Reusing it could redirect another site's keys. Verify the site's dedicated
-account before choosing `--user`. Recovery commands preserve a custom `--root` directory.
+name is valid and unused. Verify the site's dedicated account before choosing `--user`.
+Recovery commands preserve a custom `--root` directory.
 After correcting the account or gate, repeat `new-key` or `add`.
 
 For manual rotation with an external ed25519 key, use `site-setup.sh --public-key FILE`, then

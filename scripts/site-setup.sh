@@ -49,7 +49,7 @@ Options:
   --ssh-host HOST    host name or IP that GitHub connects to, i.e. the
                      SSH_HOST secret (default: <site>)
   --ssh-port PORT    SSH port, if not 22
-  --user NAME        deploy user (default: deploy-<site>, dots as dashes)
+  --user NAME        dedicated deploy user (default: deploy-<site>, dots as dashes)
   --keep-user        for automated key rotation, verify the owner and site keys
   --root DIR         parent directory of sites (default: $root_dir)
   --new-key          replace the user's authorized keys with a new key
@@ -159,13 +159,29 @@ if [ -n "$key_file" ]; then
     die "expected an ed25519 public key"
   fi
   entry="$key_opts $kind $blob"
-  keys=""
-  if id "$user" >/dev/null 2>&1; then
-    auth=$(getent passwd "$user" | cut -d: -f6)/.ssh/authorized_keys
-    if [ -e "$auth" ]; then
-      keys=$(runuser -u "$user" -- cat -- "$auth") || die "cannot read authorized keys"
-    fi
+fi
+# Check the complete file before changing accounts, ownership or keys. The
+# gate executable can move, but the directory in its command belongs to one site.
+keys=""
+if id "$user" >/dev/null 2>&1; then
+  auth=$(getent passwd "$user" | cut -d: -f6)/.ssh/authorized_keys
+  if [ -e "$auth" ]; then
+    keys=$(runuser -u "$user" -- cat -- "$auth") || die "cannot read authorized keys"
   fi
+fi
+# Match command= in the options field, allowing quoted options before it.
+options='^[[:blank:]]*(([^[:blank:]"]|"[^"]*")+,)?'
+gate_command='command="[^"[:blank:]]*/site-deploy-gate\.sh[[:blank:]]+(/[A-Za-z0-9._/-]+)"'
+while IFS= read -r line; do
+  [[ $line =~ ^[[:blank:]]*(#|$) ]] && continue
+  if [[ $line =~ $options$gate_command ]]; then
+    target=${BASH_REMATCH[3]}
+    [ "$target" = "$site_dir" ] ||
+      die "$user has a deploy key for $target; choose a dedicated --user for $site_dir"
+  fi
+done <<< "$keys"
+
+if [ -n "$key_file" ]; then
   found=0
   site_key=0
   old_key=0
@@ -182,7 +198,7 @@ if [ -n "$key_file" ]; then
     fi
     if [[ $line == "$entry" || $line == "$entry "* ]]; then found=1; fi
   done <<< "$keys"
-  # Only after the loop: a plain run would point another site's key here too.
+  # Check every key before suggesting a plain run.
   [ "$old_key" = 0 ] ||
     die "$user has an older key without the current gate; if it belongs to $site, run: $repair --user $user"
   if [ "$keep_user" = 1 ] && [ "$user" != "$default_user" ] && [ "$site_key" = 0 ]; then
@@ -273,17 +289,14 @@ elif [ "$no_gate" = 1 ]; then
   echo "keeping the key in $ssh_dir/authorized_keys (--new-key replaces it); --no-gate: left as it is"
 else
   echo "keeping the key in $ssh_dir/authorized_keys (--new-key replaces it)"
-  # Put the gate on keys this script wrote before it had one ('restrict' alone),
-  # and on keys whose gate names another path. Other lines stay as they are.
-  keys=$(runuser -u "$user" -- cat -- "$ssh_dir/authorized_keys") ||
-    die "cannot read $ssh_dir/authorized_keys as $user"
+  # Upgrade pre-gate keys and moved gate scripts for this same directory.
   out="" gated=0 other=0
   while IFS= read -r line; do
     case $line in
       ''|'#'*|"$key_opts "*) ;;
       'restrict '*)
         line="$key_opts ${line#restrict }"; gated=$((gated + 1)) ;;
-      'restrict,command="'*'/site-deploy-gate.sh '*'" '*)
+      'restrict,command="'*"/site-deploy-gate.sh $site_dir\" "*)
         line="$key_opts ${line#*\" }"; gated=$((gated + 1)) ;;
       *)
         other=$((other + 1)) ;;
