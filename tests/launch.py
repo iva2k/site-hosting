@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -104,12 +105,55 @@ class Launch(unittest.TestCase):
 
     def launch(self):
         log = io.StringIO()
+        log.isatty = lambda: True
         try:
             with contextlib.redirect_stdout(log), tempfile.TemporaryDirectory(dir=self.home.name) as directory:
                 return ops.setup(self.gh, self.inv, self.domain, self.options, Path(directory))
         finally:
             self.assertNotIn("PRIVATE KEY", log.getvalue())
             self.assertFalse(Path(directory).exists())
+
+    def test_sudo_retry_empty_repo(self):
+        run = subprocess.run
+        attempts = []
+        outcome = "cancel"
+
+        def sudo(args, **kwargs):
+            if args[0] != "sudo":
+                return run(args, **kwargs)
+            if args[1:] == ["-n", "true"]:
+                return subprocess.CompletedProcess(args, 0)
+            attempts.append(args[-2])
+            self.assertEqual(Path(args[1]).name, "site-setup.sh")
+            if outcome == "cancel":
+                raise subprocess.CalledProcessError(1, args)
+            if outcome == "failure":
+                raise subprocess.CalledProcessError(23, args)
+            return run(args[1:], **kwargs)
+
+        with (
+            patch("os.geteuid", return_value=1000),
+            patch("sys.stdin.isatty", return_value=True),
+            patch("shutil.which", return_value="/usr/bin/sudo"),
+            patch("subprocess.run", sudo),
+        ):
+            for outcome, code in (("cancel", 1), ("failure", 23)):
+                attempts.clear()
+                with self.assertRaises(subprocess.CalledProcessError) as failure:
+                    self.launch()
+                self.assertEqual(failure.exception.returncode, code)
+                self.assertEqual(attempts, ["--public-key"])
+                self.assertTrue(self.gh.exists)
+                self.assertIsNone(self.gh.sha)
+                self.assertFalse(self.gh.secrets)
+            outcome = "success"
+            attempts.clear()
+            self.assertEqual(self.launch(), 0)
+            self.assertTrue(self.gh.sha)
+            self.assertEqual(sum(call[:2] == ("repo", "create") for call in self.gh.calls), 1)
+            self.options.command = "new-key"
+            self.assertEqual(self.launch(), 0)
+            self.assertEqual(attempts, ["--public-key", "--only-key"] * 2)
 
     def test_resume(self):
         for failure in [

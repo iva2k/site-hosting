@@ -61,3 +61,13 @@ upload new
 if upload old 2>/dev/null; then exit 1; fi
 upload new
 PYTHONPATH=src python3 tests/launch.py
+
+# The remaining client test runs as testoperator over SSH. Stand in for sudo
+# without granting that account any privileges.
+cat >/usr/local/bin/sudo <<'EOF'
+#!/bin/bash
+if [[ $* == '-n true' ]]; then exit 0; fi
+[[ $1 == /repo/scripts/site-apply-conf.sh && $2 == example.test && -t 0 && -t 1 ]] || exit 1
+echo "sudo has the server terminal"
+EOF
+chmod 755 /usr/local/bin/sudo

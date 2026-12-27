@@ -6,7 +6,7 @@ import shlex
 import subprocess
 import sys
 
-from . import version_label
+from . import interactive, version_label
 from .sites import SSH_NAME
 
 SCRIPT = r"""
@@ -38,8 +38,8 @@ fi
 def remote(options, inventory):
     if not re.fullmatch(SSH_NAME, options.server):
         raise ValueError("invalid SSH name")
-    interactive = sys.stdin.isatty() and sys.stdout.isatty() and not options.json
-    flags = ["-t"] if interactive else ["-T", "-o", "BatchMode=yes"]
+    tty = interactive() and not options.json
+    flags = ["-t"] if tty else ["-T", "-o", "BatchMode=yes"]
     args = [options.command, *getattr(options, "domains", [])]
     if getattr(options, "domain", None):
         args.append(options.domain)
@@ -51,13 +51,11 @@ def remote(options, inventory):
         if getattr(options, name, False):
             args.append("--" + name)
     data = base64.b64encode(inventory.raw.encode()).decode()
-    script = SCRIPT if interactive else "export SITE_HOSTING_BATCH=1\n" + SCRIPT
+    script = SCRIPT if tty else "export SITE_HOSTING_BATCH=1\n" + SCRIPT
     command = shlex.join(
         ["bash", "-c", script, "site-hosting", data, inventory.server["directory"], version_label(), *args]
     )
-    result = subprocess.run(
-        ["ssh", *flags, options.server, command], stdin=None if interactive else subprocess.DEVNULL
-    )
+    result = subprocess.run(["ssh", *flags, options.server, command], stdin=None if tty else subprocess.DEVNULL)
     if result.returncode == 255:
         print("SSH connection failed", file=sys.stderr)
         return 2

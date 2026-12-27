@@ -13,13 +13,13 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import agents, resource
+from . import agents, interactive, resource
 from .checks import SHARED, check, conf_current, deployed, privileged, request
 from .sites import Domain, Inventory
 
 
 def terminal():
-    if not sys.stdin.isatty() or os.getenv("SITE_HOSTING_BATCH"):
+    if not interactive():
         raise ValueError("a terminal is required for this step")
 
 
@@ -30,18 +30,17 @@ def confirm(question):
 
 
 def root_command():
-    prefix = privileged()
-    if prefix is None:
-        terminal()
-        subprocess.run(["sudo", "-v"], check=True)
-        prefix = privileged()
+    prefix = privileged(interactive=True)
     if prefix is None:
         raise ValueError("sudo is required")
+    if prefix:
+        terminal()
     return prefix
 
 
 def apply(inventory, names, shared=False):
-    command = [*root_command(), str(resource("scripts/site-apply-conf.sh"))]
+    prefix = root_command()
+    command = [*prefix, str(resource("scripts/site-apply-conf.sh"))]
     if shared:
         if names:
             raise ValueError("--shared takes no domain")
@@ -53,8 +52,8 @@ def apply(inventory, names, shared=False):
             continue
         if not names:
             try:
-                deployed(domain, domain.name + ".conf", root_command())
-                if conf_current(domain, root_command()):
+                deployed(domain, domain.name + ".conf", prefix)
+                if conf_current(domain, prefix):
                     continue
             except FileNotFoundError:
                 if not domain.site.get("conf_command"):

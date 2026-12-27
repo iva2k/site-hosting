@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +9,42 @@ from site_hosting.sites import parse
 
 
 class Operations(unittest.TestCase):
+    def test_sudo_read_failure(self):
+        inventory = parse("server: {host: server}\ndomains:\n - {name: live.test, site: {name: L, repo: a/l}}")
+        with (
+            patch("os.geteuid", return_value=1000, create=True),
+            patch("shutil.which", return_value="sudo"),
+            patch.object(ops, "terminal"),
+            patch("subprocess.run") as run,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            run.return_value.returncode = 1
+            run.return_value.stderr = b"sudo: a password is required"
+            self.assertEqual(ops.check(inventory, [], "deploy", as_json=True), 2)
+            self.assertEqual(run.call_args.args[0][:3], ["sudo", "-n", "runuser"])
+            with self.assertRaises(PermissionError):
+                ops.apply(inventory, [])
+            self.assertEqual(run.call_args.args[0][:2], ["sudo", "runuser"])
+            run.return_value.stderr = b"cat: file not found"
+            self.assertEqual(ops.apply(inventory, []), 0)
+            self.assertEqual(run.call_count, 3)
+
+    def test_no_sudo_prompt_in_batch(self):
+        with (
+            patch("os.geteuid", return_value=1000, create=True),
+            patch("shutil.which", return_value="sudo"),
+            patch("sys.stdin.isatty", return_value=True),
+            patch("sys.stdout.isatty", return_value=True),
+            patch.dict(os.environ, SITE_HOSTING_BATCH="1"),
+            patch("subprocess.run") as run,
+        ):
+            with self.assertRaisesRegex(ValueError, "terminal"):
+                ops.apply(None, [], shared=True)
+            with patch.dict(os.environ, SITE_HOSTING_BATCH=""), patch("sys.stdin.isatty", return_value=False):
+                with self.assertRaisesRegex(ValueError, "terminal"):
+                    ops.apply(None, [], shared=True)
+            run.assert_not_called()
+
     def test_apply_skips_undeployed_sites(self):
         inventory = parse(
             "server: {host: server}\ndomains:\n"

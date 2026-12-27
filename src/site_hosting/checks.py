@@ -114,12 +114,13 @@ def network(domain: Domain, inventory: Inventory, areas):
             )
 
 
-def privileged():
+def privileged(*, interactive=False):
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         return []
-    if shutil.which("sudo") and not subprocess.run(["sudo", "-n", "true"], stderr=subprocess.DEVNULL).returncode:
-        return ["sudo", "-n"]
-    return None
+    if not shutil.which("sudo"):
+        return None
+    # Authorization is per command. Let sudo decide on the actual invocation.
+    return ["sudo"] if interactive else ["sudo", "-n"]
 
 
 def deployed(domain: Domain, relative: str, prefix):
@@ -128,6 +129,10 @@ def deployed(domain: Domain, relative: str, prefix):
     path = Path("/var/www") / domain.name / relative
     result = subprocess.run([*prefix, "runuser", "-u", user, "--", "cat", "--", path], capture_output=True)
     if result.returncode:
+        # Only the reader can report an undeployed site. A failed or cancelled
+        # sudo must stop apply-conf instead of silently skipping the domain.
+        if prefix and not result.stderr.startswith((b"runuser:", b"cat:")):
+            raise PermissionError(f"sudo could not read {path} as {user}")
         raise FileNotFoundError(f"cannot read {path} as {user}")
     return result.stdout
 
@@ -172,6 +177,8 @@ def local(domain, area, prefix):
         ok = status == 200 and body == deployed(domain, "html/index.html", prefix)
         msg = f"{stamp['sha']} {stamp['time']}" + ("" if ok else " home page differs")
         return Result(domain.name, area, int(not ok), msg, "" if ok else fix)
+    except PermissionError as error:
+        return Result(domain.name, area, 2, str(error), "sudo -v")
     except (FileNotFoundError, ValueError) as error:
         return Result(domain.name, area, 1, str(error), fix)
     except (OSError, http.client.HTTPException) as error:

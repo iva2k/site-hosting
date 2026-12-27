@@ -59,8 +59,9 @@ ls -l /usr/bin/rrsync
 `site-hosting check example.com` checks the site and its aliases. Omit the name to check them all.
 TLS checks use the system trust store and flag certificates with less than 14 days left.
 Names must give 200 or redirect directly with 301 to the canonical HTTPS URL.
-Header checks report custom CSP settings. The vhost and deploy checks need `sudo -v` or root
-to compare the enabled conf, DEPLOY.json and the served page with deployed files.
+Header checks report custom CSP settings. The vhost and deploy checks compare the enabled conf,
+DEPLOY.json and the served page with deployed files. They never prompt for sudo. If sudo requires
+a password, run `sudo -v` in the same server terminal before checking.
 Use `--only cert,names,headers` for a workstation or `--json` for an array of results.
 Exit 0 means healthy, 1 a difference, 2 an incomplete check (including a skipped privileged area).
 Requests on the server use its own DNS and routes. The outside view comes from check-site.yml.
@@ -75,7 +76,9 @@ Use an account with repository creation, workflow and environment administration
 first and unset token variables. The command uses browser device login and deletes the temporary login
 and deploy key directories on exit. Review the file list before publishing and read the Apache diff.
 Repositories default to private. Use --public only without --server-notes. Existing site files stay in place.
-For an interrupted launch repeat the command with the same options. Use `site-hosting apply-conf`
+Run `add`, `new-key` and `apply-conf` in a terminal so sudo can prompt when a command needs it.
+With `--server`, SSH provides the server terminal. For an interrupted launch repeat the command
+with the same options, even if it already created an empty repository. Use `site-hosting apply-conf`
 to review changed vhosts. A site with conf_command prints its own installer for you to run.
 
 ### Manual setup
