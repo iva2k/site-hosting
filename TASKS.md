@@ -136,9 +136,9 @@ The first of three switches: everything before it changes nothing for a real sit
 
 ## Todo
 
-### [Sprint] Apache: a finished parking page, and tests that fit a real server
+### [Sprint12] Apache: a finished parking page, and tests that fit a real server
 
-Later work; nothing waits for it. The parking page is what a name with a route and no site shows. Decided 2026-12-26 by the user: the package brings a finished page and complete tests of its own, and an operator who has their own parking page, vhost or tests can keep them.
+The parking page is what a name with a route and no site shows. Decided 2026-12-26 by the user: the package brings a finished page and complete tests of its own, and an operator who has their own parking page, vhost or tests can keep them.
 
 * [ ] 047 | P3 | [BUG] Let `site-hosting apache test` pass on a server whose sites redirect http to https. #### Found 2026-12-26 on a real server with release 1.0.0. `test()` in `src/site_hosting/apache.py` asks Apache directly without `X-Forwarded-Proto: https`, so a site whose vhost redirects http, as behind the edge it should, answers 301 and counts as a failure. Send the header. / `/server-status` counts as a failure for any 200, also when a parking vhost shows its page on every path. Look for Apache's status page in the body instead. / Without `--config` and without `/etc/site-hosting/sites.yaml` the test stops. Test the names of `apache2ctl -S` then: a name no vhost has gets the parking page, every other name its own vhost. / Say `ok` or `FAILED` for each name, not only the failures. / Check: a test for each case; on the throwaway server it passes with a site that redirects, and fails when a name serves the status page. |
 
