@@ -38,7 +38,7 @@ fi
 def remote(options, inventory):
     if not re.fullmatch(SSH_NAME, options.server):
         raise ValueError("invalid SSH name")
-    tty = interactive() and not options.json
+    tty = interactive() and sys.stdout.isatty() and not options.json
     flags = ["-t"] if tty else ["-T", "-o", "BatchMode=yes"]
     args = [options.command, *getattr(options, "domains", [])]
     if getattr(options, "domain", None):

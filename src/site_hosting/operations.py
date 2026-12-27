@@ -30,11 +30,10 @@ def confirm(question):
 
 
 def root_command():
-    prefix = privileged(interactive=True)
+    # Without a terminal, sudo -n still serves a passwordless account.
+    prefix = privileged(interactive=interactive())
     if prefix is None:
         raise ValueError("sudo is required")
-    if prefix:
-        terminal()
     return prefix
 
 

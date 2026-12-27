@@ -14,6 +14,7 @@ class Operations(unittest.TestCase):
         with (
             patch("os.geteuid", return_value=1000, create=True),
             patch("shutil.which", return_value="sudo"),
+            patch("sys.stdin.isatty", return_value=True),
             patch.object(ops, "terminal"),
             patch("subprocess.run") as run,
             contextlib.redirect_stdout(io.StringIO()),
@@ -25,9 +26,27 @@ class Operations(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 ops.apply(inventory, [])
             self.assertEqual(run.call_args.args[0][:2], ["sudo", "runuser"])
-            run.return_value.stderr = b"cat: file not found"
+            for warning in (b"", b"sudo: unable to resolve host server\n"):
+                run.return_value.stderr = warning + b"cat: file not found"
+                self.assertEqual(ops.apply(inventory, []), 0)
+            self.assertEqual(run.call_count, 4)
+
+    def test_batch_with_passwordless_sudo(self):
+        inventory = parse("server: {host: server}\ndomains:\n - {name: live.test, site: {name: L, repo: a/l}}")
+        with (
+            patch("os.geteuid", return_value=1000, create=True),
+            patch("shutil.which", return_value="sudo"),
+            patch("sys.stdin.isatty", return_value=False),
+            patch.object(ops, "deployed") as read,
+            patch.object(ops, "conf_current", return_value=True) as current,
+            patch("subprocess.run") as run,
+        ):
             self.assertEqual(ops.apply(inventory, []), 0)
-            self.assertEqual(run.call_count, 3)
+            self.assertEqual(read.call_args.args[2], ["sudo", "-n"])
+            current.return_value = False
+            with self.assertRaisesRegex(ValueError, "terminal"):
+                ops.apply(inventory, [])
+            run.assert_not_called()
 
     def test_no_sudo_prompt_in_batch(self):
         with (

@@ -131,7 +131,8 @@ def deployed(domain: Domain, relative: str, prefix):
     if result.returncode:
         # Only the reader can report an undeployed site. A failed or cancelled
         # sudo must stop apply-conf instead of silently skipping the domain.
-        if prefix and not result.stderr.startswith((b"runuser:", b"cat:")):
+        # sudo may print warnings of its own before the reader's message.
+        if prefix and not re.search(rb"(?m)^(runuser|cat):", result.stderr):
             raise PermissionError(f"sudo could not read {path} as {user}")
         raise FileNotFoundError(f"cannot read {path} as {user}")
     return result.stdout

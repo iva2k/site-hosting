@@ -13,7 +13,8 @@ INSTALLED = (PACKAGE / "data").is_dir()
 
 
 def interactive() -> bool:
-    return sys.stdin.isatty() and sys.stdout.isatty() and not os.getenv("SITE_HOSTING_BATCH")
+    """Whether someone can answer a prompt. Output may still go to a log."""
+    return sys.stdin.isatty() and not os.getenv("SITE_HOSTING_BATCH")
 
 
 def resource(name: str) -> Path:
