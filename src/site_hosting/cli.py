@@ -72,7 +72,9 @@ def run() -> int:
     for name in ("install", "status", "test"):
         action = actions.add_parser(name, help=name + " Apache settings")
         action.add_argument("--port", type=int, default=880)
-        action.add_argument("--config", default=DEFAULT)
+        action.add_argument(
+            "--config", help=f"inventory file or - for stdin (default: {DEFAULT}, then apache2ctl -S)"
+        )
         action.add_argument("--page", type=Path, help="custom parking page")
         action.add_argument(
             "--reinstall", action="store_true", help="replace changed files after showing the diff"

@@ -9,6 +9,66 @@ from unittest.mock import patch
 from site_hosting import apache
 
 
+class ApacheTest(unittest.TestCase):
+    listing = """VirtualHost configuration:
+*:880 is a NameVirtualHost
+         default server parking.invalid (/etc/apache2/parking.conf:1)
+         port 880 namevhost parking.invalid (/etc/apache2/parking.conf:1)
+         port 880 namevhost www.example.test (/etc/apache2/site.conf:1)
+                 alias example.test
+                 wild alias *.example.test
+*:8080 other.test (/etc/apache2/other.conf:1)
+                 alias another.test
+"""
+
+    def test_no_inventory(self):
+        options = argparse.Namespace(config=None, port=880)
+        with patch.object(apache, "load", side_effect=FileNotFoundError):
+            self.assertEqual(
+                apache.test_hosts(options, self.listing),
+                {"unassigned.invalid": None, "parking.invalid": None, "www.example.test": "", "example.test": ""},
+            )
+            options.config = apache.DEFAULT
+            with self.assertRaises(FileNotFoundError):
+                apache.test_hosts(options, self.listing)
+        self.assertEqual(apache.vhosts(self.listing, 8080), {"other.test": None, "another.test": None})
+
+    def test_forwarded_https(self):
+        with patch.object(apache.http.client, "HTTPConnection") as connection:
+            apache.probe(880, "example.test", "/")
+            connection.return_value.request.assert_called_once_with(
+                "GET", "/", headers={"Host": "example.test", "X-Forwarded-Proto": "https"}
+            )
+
+    def test_results(self):
+        options = argparse.Namespace(config="tests/sites.yaml", port=880)
+        parked = {"X-Site-Hosting-Parking": "1"}
+
+        def probe(port, name, url):
+            if name == "unassigned.invalid":
+                return 200, parked, b"Reserved"
+            if name == "example.test":
+                return 301, {"Location": "https://wrong.test/"}, b""
+            return 200, {}, b"<title>Apache Status</title>" if url == "/server-status" else b""
+
+        with (
+            patch.object(apache.subprocess, "run"),
+            patch.object(apache.subprocess, "check_output", return_value=self.listing),
+            patch.object(apache.socket, "create_connection"),
+            patch.object(apache, "probe", probe),
+            contextlib.redirect_stdout(io.StringIO()) as log,
+        ):
+            self.assertEqual(apache.test(options), 1)
+        self.assertEqual(
+            log.getvalue().splitlines(),
+            [
+                "unassigned.invalid ok",
+                "example.test FAILED / HTTP 301",
+                "www.example.test FAILED exposed Apache /server-status",
+            ],
+        )
+
+
 class Status(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

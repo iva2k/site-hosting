@@ -15,7 +15,13 @@ Run `sudo site-hosting apache install` to configure the loopback port, disable t
 vhost and install missing settings. It replaces the package's own mods-available/status.conf, but keeps
 files you changed: `status` and `install` then exit 3. Review them with `status` before using `--reinstall`
 to replace them with backups. Use `--page FILE` for a custom parking page, which later runs keep.
-A `Listen` on the port in another Apache file is kept too. Test the inventory and the fallback vhost with `site-hosting apache test`.
+A `Listen` on the port in another Apache file is kept too.
+
+Run `site-hosting apache test` to check each name on loopback with the edge's HTTPS header,
+the parking response for an unknown name and whether Apache exposes its status page.
+With `--config FILE` or the default `/etc/site-hosting/sites.yaml`, it checks exact canonical redirects too.
+Without either, it uses the names and aliases from `apache2ctl -S` on the selected port and expects
+the first vhost to handle parking.
 
 
 ```bash

@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .checks import APACHE
-from .sites import load
+from .sites import DEFAULT, load
 
 PARK = APACHE / "sites-available/000-parking.conf"
 LINK = APACHE / "sites-enabled/000-parking.conf"
@@ -143,44 +143,101 @@ def install(options):
     return KEPT * skipped
 
 
+def vhosts(output, port):
+    """Read concrete names on this listener. Apache lists the default vhost first."""
+    hosts: dict[str, str | None] = {}
+    active = parking = False
+    for line in output.splitlines():
+        match = re.match(r"\s*(?:\*|127\.0\.0\.1):(\d+)\s+(\S+)", line) or re.match(
+            r"\s*port (\d+) namevhost (\S+)", line
+        )
+        alias = re.match(r"\s*alias (\S+)", line)
+        if match:
+            active = int(match[1]) == port
+            if not active or match[2] == "is":  # *:880 is a NameVirtualHost
+                continue
+            parking = not hosts
+            name = match[2]
+        elif active and alias:
+            name = alias[1]
+        else:
+            continue
+        hosts[name.lower()] = None if parking else ""  # no canonical name known
+    if not hosts:
+        raise ValueError(f"apache2ctl -S listed no vhosts on port {port}")
+    return hosts
+
+
+def test_hosts(options, output):
+    try:
+        inventory = load(options.config or DEFAULT)
+    except FileNotFoundError:
+        if options.config is not None:
+            raise
+        hosts = vhosts(output, options.port)
+    else:
+        hosts = {}
+        for domain in inventory.domains.values():
+            main = inventory.primary(domain.name)
+            for name in domain.names:
+                hosts[name] = main.canonical if main.site else None
+    unknown = "unassigned.invalid"
+    while unknown in hosts:
+        unknown = "x." + unknown
+    return {unknown: None, **hosts}
+
+
+def probe(port, name, url):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("GET", url, headers={"Host": name, "X-Forwarded-Proto": "https"})
+        response = conn.getresponse()
+        body = response.read(8192) if url == "/server-status" else b""
+        return response.status, response.headers, body
+    finally:
+        conn.close()
+
+
 def test(options):
-    inventory = load(options.config)
     subprocess.run(["apache2ctl", "configtest"], check=True)
-    problems = []
-    hosts = {"unassigned.invalid": None}
-    for d in inventory.domains.values():
-        for name in d.names:
-            main = inventory.primary(d.name)
-            hosts[name] = main.canonical if main.site else None
-    for name, canonical in hosts.items():
-        for url in ("/", "/server-status"):
-            conn = http.client.HTTPConnection("127.0.0.1", options.port, timeout=5)
-            try:
-                conn.request("GET", url, headers={"Host": name})
-                response = conn.getresponse()
-                parked = response.getheader("X-Site-Hosting-Parking")
-                if url != "/":
-                    ok = response.status != 200
-                elif not canonical:
-                    ok = bool(parked) and response.status == 200
-                elif name == canonical:
-                    ok = not parked and response.status == 200
-                else:
-                    ok = response.status == 301 and response.getheader("Location") == f"https://{canonical}/"
-                if not ok:
-                    problems.append(f"{name}{url} HTTP {response.status}")
-            finally:
-                conn.close()
     output = subprocess.check_output(["apache2ctl", "-S"], text=True, stderr=subprocess.STDOUT)
+    failed = False
+    for name, canonical in test_hosts(options, output).items():
+        problems = []
+        for url in ("/", "/server-status"):
+            try:
+                status, headers, body = probe(options.port, name, url)
+            except (OSError, http.client.HTTPException) as error:
+                problems.append(f"{url} {error}")
+                continue
+            parked = "X-Site-Hosting-Parking" in headers
+            if url == "/server-status":
+                if re.search(
+                    rb"<title>Apache Status</title>|Apache Server Status for |^Total Accesses:", body, re.I | re.M
+                ):
+                    problems.append("exposed Apache /server-status")
+                continue
+            if canonical is None:
+                ok = parked and status == 200
+            elif not canonical:
+                # Without an inventory, a redirect or a protected site is legitimate.
+                ok = not parked and (200 <= status < 400 or status in (401, 403))
+            elif name == canonical:
+                ok = not parked and status == 200
+            else:
+                ok = not parked and status == 301 and headers.get("Location") == f"https://{canonical}/"
+            if not ok:
+                problems.append(f"/ HTTP {status}" + (" (parked)" if parked else ""))
+        print(name, "FAILED " + ", ".join(problems) if problems else "ok")
+        failed |= bool(problems)
     for port in set(re.findall(r"(?:\*:|port )(\d+)\b", output)):
         try:
             with socket.create_connection(("127.0.0.1", int(port)), timeout=2):
                 pass
         except OSError:
-            problems.append("no listener on " + port)
-    for message in problems:
-        print(message)
-    return int(bool(problems))
+            print("no listener on " + port)
+            failed = True
+    return int(failed)
 
 
 def manage(options):
