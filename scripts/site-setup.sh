@@ -26,6 +26,7 @@ root_dir=/var/www
 web_group=www-data
 site=""
 user=""
+keep_user=0
 ssh_host=""
 ssh_port=22
 new_key=0
@@ -48,7 +49,8 @@ Options:
   --ssh-host HOST    host name or IP that GitHub connects to, i.e. the
                      SSH_HOST secret (default: <site>)
   --ssh-port PORT    SSH port, if not 22
-  --user NAME        deploy user (default: deploy-<site>, dots as dashes)
+  --user NAME        dedicated deploy user (default: deploy-<site>, dots as dashes)
+  --keep-user        for automated key rotation, verify the owner and site keys
   --root DIR         parent directory of sites (default: $root_dir)
   --new-key          replace the user's authorized keys with a new key
   --public-key FILE  add one ed25519 public key (- for stdin)
@@ -72,6 +74,7 @@ while [ $# -gt 0 ]; do
     --ssh-host) need "$@"; ssh_host=$2; shift 2 ;;
     --ssh-port) need "$@"; ssh_port=$2; shift 2 ;;
     --user)     need "$@"; user=$2; shift 2 ;;
+    --keep-user) keep_user=1; shift ;;
     --root)     need "$@"; root_dir=$2; shift 2 ;;
     --new-key)  new_key=1; shift ;;
     --public-key|--only-key)
@@ -89,7 +92,8 @@ done
 
 [ -n "$site" ] || { usage >&2; exit 2; }
 [[ $site =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "not a valid site name: $site"
-user=${user:-deploy-${site//./-}}
+default_user=deploy-${site//./-}
+user=${user:-$default_user}
 [[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] ||
   die "not a valid user name (a-z, 0-9, _ and -, at most 32 characters): $user; pick one with --user"
 [[ $ssh_port =~ ^[0-9]{1,5}$ ]] || die "not a valid port: $ssh_port"
@@ -122,6 +126,30 @@ fi
 # Validate before changing anything, including creating a user.
 if [ -n "$key_file" ]; then
   [ "$new_key$no_gate" = 00 ] || die "external keys require the gate and exclude --new-key"
+fi
+if [ "$keep_user" = 1 ]; then
+  [ -n "$key_file" ] || die "--keep-user requires --public-key or --only-key"
+  repair="sudo $script_dir/site-setup.sh $site"
+  if [ "$root_dir" != /var/www ]; then repair+=" --root $root_dir"; fi
+  uid=$(id -u "$user" 2>/dev/null || true)
+  if [ -e "$site_dir" ] || [ -L "$site_dir" ]; then
+    [ -d "$site_dir" ] && [ ! -L "$site_dir" ] || die "$site_dir is not a real directory"
+    [ -n "$uid" ] && [ "$uid" = "$(stat -c %u -- "$site_dir")" ] ||
+      die "$site_dir must still belong to $user"
+  elif [ "$user" != "$default_user" ] || [ "$only" = 1 ]; then
+    die "$site_dir is missing"
+  fi
+  if [ "$uid" = 0 ]; then
+    # Different site names can produce the same default login. A plain run
+    # would redirect that login's existing keys, even those for another site.
+    [ "${#default_user}" -le 32 ] || die "cannot use root; choose a shorter dedicated account with --user"
+    if id "$default_user" >/dev/null 2>&1; then
+      die "cannot use root; $default_user already exists and may serve another site. Verify the site's dedicated account before using --user"
+    fi
+    die "cannot use root as a deploy account; to give $site_dir to $default_user, run: $repair"
+  fi
+fi
+if [ -n "$key_file" ]; then
   if [ "$key_file" = - ]; then key_file=/dev/stdin; fi
   mapfile -t lines < "$key_file"
   [ "${#lines[@]}" = 1 ] || die "expected one public key"
@@ -131,17 +159,61 @@ if [ -n "$key_file" ]; then
     die "expected an ed25519 public key"
   fi
   entry="$key_opts $kind $blob"
-  keys=""
-  if id "$user" >/dev/null 2>&1; then
-    auth=$(getent passwd "$user" | cut -d: -f6)/.ssh/authorized_keys
-    if [ -e "$auth" ]; then
-      keys=$(runuser -u "$user" -- cat -- "$auth") || die "cannot read authorized keys"
-    fi
+fi
+# Check the complete file before changing accounts, ownership or keys. The
+# gate executable can move, but the directory in its command belongs to one site.
+keys=""
+if id "$user" >/dev/null 2>&1; then
+  auth=$(getent passwd "$user" | cut -d: -f6)/.ssh/authorized_keys
+  if [ -e "$auth" ]; then
+    keys=$(runuser -u "$user" -- cat -- "$auth") || die "cannot read authorized keys"
   fi
+fi
+# Match command= in the options field, allowing quoted options before it.
+options='^[[:blank:]]*(([^[:blank:]"]|"[^"]*")+,)?'
+gate_command='command="[^"[:blank:]]*/site-deploy-gate\.sh[[:blank:]]+(/[A-Za-z0-9._/-]+)"'
+pre_gate=0
+while IFS= read -r line; do
+  [[ $line =~ ^[[:blank:]]*(#|$) ]] && continue
+  if [[ $line =~ $options$gate_command ]]; then
+    target=${BASH_REMATCH[3]}
+    [ "$target" = "$site_dir" ] ||
+      die "$user has a deploy key for $target; choose a dedicated --user for $site_dir"
+  fi
+  if [[ $line == 'restrict '* ]]; then pre_gate=1; fi
+done <<< "$keys"
+# A key from before the gate names no directory. Before gating or dropping one,
+# see whether the account also owns another site it could belong to.
+if [ "$pre_gate" = 1 ] &&
+   { [ "$only" = 1 ] || { [ -z "$key_file" ] && [ "$no_gate$new_key" != 10 ]; }; }; then
+  target=$(find "$root_dir/" -mindepth 1 -maxdepth 1 -type d -user "$user" ! -name "$site" -print -quit)
+  [ -z "$target" ] ||
+    die "$user has a deploy key without a gate and also owns $target; choose a dedicated --user for $site_dir"
+fi
+
+if [ -n "$key_file" ]; then
   found=0
+  site_key=0
+  old_key=0
   while IFS= read -r line; do
+    # --only-key replaces the entire file. Never adopt an unrelated login
+    # just because it owns a directory under /var/www.
+    if [ "$keep_user" = 1 ] && [[ ! $line =~ ^[[:space:]]*(#|$) ]]; then
+      case $line in
+        "$key_opts "*) site_key=1 ;;
+        # This script's own keys from before the gate, or from before it moved.
+        'restrict '*|'restrict,command="'*"/site-deploy-gate.sh $site_dir\" "*) old_key=1 ;;
+        *) die "$user has keys outside the gate for $site_dir" ;;
+      esac
+    fi
     if [[ $line == "$entry" || $line == "$entry "* ]]; then found=1; fi
   done <<< "$keys"
+  # Check every key before suggesting a plain run.
+  [ "$old_key" = 0 ] ||
+    die "$user has an older key without the current gate; if it belongs to $site, run: $repair --user $user"
+  if [ "$keep_user" = 1 ] && [ "$user" != "$default_user" ] && [ "$site_key" = 0 ]; then
+    die "no key for $site_dir identifies $user as its deploy user"
+  fi
   [ "$only" = 0 ] || [ "$found" = 1 ] || die "key is not authorized with this gate"
 fi
 # Commands below run as the deploy user, who may not be able to read the
@@ -227,17 +299,14 @@ elif [ "$no_gate" = 1 ]; then
   echo "keeping the key in $ssh_dir/authorized_keys (--new-key replaces it); --no-gate: left as it is"
 else
   echo "keeping the key in $ssh_dir/authorized_keys (--new-key replaces it)"
-  # Put the gate on keys this script wrote before it had one ('restrict' alone),
-  # and on keys whose gate names another path. Other lines stay as they are.
-  keys=$(runuser -u "$user" -- cat -- "$ssh_dir/authorized_keys") ||
-    die "cannot read $ssh_dir/authorized_keys as $user"
+  # Upgrade pre-gate keys and moved gate scripts for this same directory.
   out="" gated=0 other=0
   while IFS= read -r line; do
     case $line in
       ''|'#'*|"$key_opts "*) ;;
       'restrict '*)
         line="$key_opts ${line#restrict }"; gated=$((gated + 1)) ;;
-      'restrict,command="'*'/site-deploy-gate.sh '*'" '*)
+      'restrict,command="'*"/site-deploy-gate.sh $site_dir\" "*)
         line="$key_opts ${line#*\" }"; gated=$((gated + 1)) ;;
       *)
         other=$((other + 1)) ;;

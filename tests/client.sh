@@ -17,6 +17,13 @@ EOF
   bin/site-hosting apply-conf --server workstation-test --config tests/sites.yaml --json > /tmp/remote || rc=$?
   [[ $rc == 2 ]]
   jq -e '.code==2' /tmp/remote
+  apply='bin/site-hosting apply-conf example.test --server workstation-test --config tests/sites.yaml'
+  script -qec "$apply" /dev/null > /tmp/remote
+  grep -Fq 'sudo has the server terminal' /tmp/remote
+  rc=0
+  SITE_HOSTING_BATCH=1 script -qec "$apply" /dev/null > /tmp/remote || rc=$?
+  [[ $rc == 2 ]]
+  grep -Fq 'a terminal is required' /tmp/remote
   exit 0
 fi
 deploy=/repo/.github/actions/deploy

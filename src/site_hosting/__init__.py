@@ -1,14 +1,20 @@
-"""Shared paths and version for the checkout and the installed command."""
+"""Shared settings for the checkout and the installed command."""
 
 import os
 import re
 import subprocess
+import sys
 from importlib.metadata import version
 from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent
 CHECKOUT = PACKAGE.parent.parent
 INSTALLED = (PACKAGE / "data").is_dir()
+
+
+def interactive() -> bool:
+    """Whether someone can answer a prompt. Output may still go to a log."""
+    return sys.stdin.isatty() and not os.getenv("SITE_HOSTING_BATCH")
 
 
 def resource(name: str) -> Path:

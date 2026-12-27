@@ -59,11 +59,17 @@ ls -l /usr/bin/rrsync
 `site-hosting check example.com` checks the site and its aliases. Omit the name to check them all.
 TLS checks use the system trust store and flag certificates with less than 14 days left.
 Names must give 200 or redirect directly with 301 to the canonical HTTPS URL.
-Header checks report custom CSP settings. The vhost and deploy checks need `sudo -v` or root
-to compare the enabled conf, DEPLOY.json and the served page with deployed files.
+Header checks report custom CSP settings. The vhost and deploy checks compare the enabled conf,
+DEPLOY.json and the served page with deployed files. They never prompt for sudo. If sudo requires
+a password, run `sudo -v` in the same server terminal before checking.
 Use `--only cert,names,headers` for a workstation or `--json` for an array of results.
 Exit 0 means healthy, 1 a difference, 2 an incomplete check (including a skipped privileged area).
 Requests on the server use its own DNS and routes. The outside view comes from check-site.yml.
+
+`check` and `apply-conf` read deployed files as the owner of `/var/www/<domain>`, including an
+account chosen with `site-setup.sh --user`. When scanning all sites, `apply-conf` skips a missing
+site directory or conf. If the owner cannot read the conf, it stops with exit code 2. Check the
+owner and permissions on the file and its parent directories.
 
 ## Add a site
 
@@ -75,7 +81,9 @@ Use an account with repository creation, workflow and environment administration
 first and unset token variables. The command uses browser device login and deletes the temporary login
 and deploy key directories on exit. Review the file list before publishing and read the Apache diff.
 Repositories default to private. Use --public only without --server-notes. Existing site files stay in place.
-For an interrupted launch repeat the command with the same options. Use `site-hosting apply-conf`
+Run `add`, `new-key` and `apply-conf` in a terminal so sudo can prompt when a command needs it.
+With `--server`, SSH provides the server terminal. For an interrupted launch repeat the command
+with the same options, even if it already created an empty repository. Use `site-hosting apply-conf`
 to review changed vhosts. A site with conf_command prints its own installer for you to run.
 
 ### Manual setup
@@ -95,7 +103,22 @@ sudo /opt/site-hosting/scripts/site-setup.sh example.com --ssh-host <host>
 - generates an SSH key and authorizes it with `restrict`, which turns off forwarding and terminals, and with `site-deploy-gate.sh` as its forced command, so the key can upload into `/var/www/example.com` and do nothing else (see [What a deploy key can do](#what-a-deploy-key-can-do)). It prints the private key once and doesn't store it.
 - prints the server's host keys as `known_hosts` lines.
 
-Running it again is safe. It resets ownership and modes, keeps the existing key, and puts the gate on that key if it has none.
+Use one deploy account per site directory. For example, `a-b.test` and `a.b.test` both default to
+`deploy-a-b-test`. Give the second site a dedicated account with `--user NAME`. Setup checks
+the account's authorized keys before changing ownership, permissions or keys. If a gate names
+another directory, setup reports that path and stops. This applies to every mode, including
+`--public-key`, even though it only adds a key. A key from before the gate names no directory, so
+setup won't gate or replace it while the account owns another directory beside the site's.
+
+If `site-hosting add` stops for this reason, run `site-setup.sh` for the new site with `--user NAME`,
+then repeat `add`: it uses the owner of the site's directory.
+
+Running setup again for the same directory resets ownership and modes. Plain setup keeps the
+keys, adds the gate to older `restrict` keys and updates the path if the gate script moved.
+Changing `--root` changes the destination. To move a site, prepare the new directory with a
+separate deploy account and key, update `deploy_path`, `SSH_USER` and `SSH_KEY`, then verify a
+deploy to the new directory before retiring the old account. Setup never retargets a gated
+key to a different directory.
 
 ### 2. Add the secrets in GitHub
 
@@ -182,14 +205,28 @@ Edit the conf in the site repo and push. The deploy run warns **Vhost conf not a
 
 Run `site-hosting new-key example.com` with the same login prerequisites as add. It authorizes the
 new public key alongside the old one and removes the others only after a successful deploy of main.
-After an interruption run new-key again to complete rotation. For manual rotation with an external
-ed25519 key, use site-setup.sh --public-key FILE, then --only-key FILE after proving the new key.
+After an interruption run `new-key` again to complete rotation.
+
+`new-key` and a resumed `add` use the owner of `/var/www/example.com` for both key changes and the
+`SSH_USER` secret. A new site defaults to `deploy-example-com`. Before each key change, the CLI
+uses `site-setup.sh --keep-user` to verify ownership and check the account's authorized keys.
+A custom account needs an existing key gated to this site. Rotation stops if any key uses a
+different gate or has none, since retiring old keys replaces the entire authorized keys file.
+If root owns the directory, rotation suggests a setup command only when the default account
+name is valid and unused. Verify the site's dedicated account before choosing `--user`.
+Recovery commands preserve a custom `--root` directory.
+After correcting the account or gate, repeat `new-key` or `add`.
+
+For manual rotation with an external ed25519 key, use `site-setup.sh --public-key FILE`, then
+`--only-key FILE` after proving the new key. Include the same `--user NAME` on every manual
+command if you chose a custom account. The following command replaces the keys immediately
+and generates a new one for the default account.
 
 ```bash
 sudo /opt/site-hosting/scripts/site-setup.sh example.com --ssh-host <host> --new-key
 ```
 
-This replaces the user's authorized keys with a new key, which gets the gate. Put the new private key in `SSH_KEY`.
+Put the new private key in `SSH_KEY`.
 
 ## What a deploy key can do
 

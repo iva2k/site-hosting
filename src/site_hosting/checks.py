@@ -10,6 +10,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -114,25 +115,58 @@ def network(domain: Domain, inventory: Inventory, areas):
             )
 
 
-def privileged():
+def privileged(*, interactive=False):
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         return []
-    if shutil.which("sudo") and not subprocess.run(["sudo", "-n", "true"], stderr=subprocess.DEVNULL).returncode:
-        return ["sudo", "-n"]
-    return None
+    if not shutil.which("sudo"):
+        return None
+    # Authorization is per command. Let sudo decide on the actual invocation.
+    return ["sudo"] if interactive else ["sudo", "-n"]
+
+
+class SudoError(PermissionError):
+    """sudo could not start the reader."""
+
+
+class SiteReadError(OSError):
+    """The deploy account or its files could not be read."""
+
+
+def site_owner(directory: Path) -> str:
+    if sys.platform == "win32":
+        raise SiteReadError("check deployed files on the server with --server")
+    try:
+        return directory.owner()
+    except FileNotFoundError:
+        raise
+    except (KeyError, OSError) as error:
+        raise SiteReadError(f"cannot determine the owner of {directory}: {error}") from error
 
 
 def deployed(domain: Domain, relative: str, prefix):
-    # Never follow a deploy-controlled symlink as root.
-    user = "deploy-" + domain.name.replace(".", "-")
-    path = Path("/var/www") / domain.name / relative
-    result = subprocess.run([*prefix, "runuser", "-u", user, "--", "cat", "--", path], capture_output=True)
+    # site-setup.sh --user may have chosen a different account. Look up only
+    # the directory here. The owner must follow any symlinks inside the site.
+    directory = Path("/var/www") / domain.name
+    user = site_owner(directory)
+    path = directory / relative
+    command = [*prefix, "runuser", "-u", user, "--", "env", "LC_ALL=C", "cat", "--", path]
+    try:
+        result = subprocess.run(command, capture_output=True)
+    except OSError as error:
+        # A missing executable is not a missing deployment.
+        raise SiteReadError(f"cannot run {command[0]}: {error}") from error
     if result.returncode:
-        raise FileNotFoundError(f"cannot read {path} as {user}")
+        message = result.stderr.decode(errors="replace").strip() or f"reader exited {result.returncode}"
+        # sudo can print a warning before the reader's diagnostic.
+        if re.search(r"(?m)^cat: .*: No such file or directory$", message):
+            raise FileNotFoundError(message)
+        if prefix and message.splitlines()[-1].startswith(("sudo:", "sudo-rs:")):
+            raise SudoError(message)
+        raise SiteReadError(f"cannot read {path} as {user}: {message}")
     return result.stdout
 
 
-def conf_current(domain, prefix):
+def conf_current(domain, contents):
     name = domain.name + ".conf"
     installed = APACHE / "sites-available" / name
     enabled = APACHE / "sites-enabled" / name
@@ -140,7 +174,7 @@ def conf_current(domain, prefix):
         installed.is_file()
         and not installed.is_symlink()
         and enabled.resolve() == installed
-        and installed.read_bytes() == deployed(domain, name, prefix)
+        and installed.read_bytes() == contents
     )
 
 
@@ -152,7 +186,7 @@ def local(domain, area, prefix):
     fix = domain.site.get("conf_command") or f"site-hosting apply-conf {domain.name}"
     try:
         if area == "vhost":
-            ok = conf_current(domain, prefix)
+            ok = conf_current(domain, deployed(domain, domain.name + ".conf", prefix))
             if (
                 not SHARED.is_file()
                 or SHARED.is_symlink()
@@ -172,6 +206,10 @@ def local(domain, area, prefix):
         ok = status == 200 and body == deployed(domain, "html/index.html", prefix)
         msg = f"{stamp['sha']} {stamp['time']}" + ("" if ok else " home page differs")
         return Result(domain.name, area, int(not ok), msg, "" if ok else fix)
+    except SudoError as error:
+        return Result(domain.name, area, 2, str(error), "sudo -v")
+    except (SiteReadError, PermissionError) as error:
+        return Result(domain.name, area, 2, str(error), "check the site's deploy account and file permissions")
     except (FileNotFoundError, ValueError) as error:
         return Result(domain.name, area, 1, str(error), fix)
     except (OSError, http.client.HTTPException) as error:
