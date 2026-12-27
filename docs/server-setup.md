@@ -66,6 +66,11 @@ Use `--only cert,names,headers` for a workstation or `--json` for an array of re
 Exit 0 means healthy, 1 a difference, 2 an incomplete check (including a skipped privileged area).
 Requests on the server use its own DNS and routes. The outside view comes from check-site.yml.
 
+`check` and `apply-conf` read deployed files as the owner of `/var/www/<domain>`, including an
+account chosen with `site-setup.sh --user`. When scanning all sites, `apply-conf` skips a missing
+site directory or conf. If the owner cannot read the conf, it stops with exit code 2. Check the
+owner and permissions on the file and its parent directories.
+
 ## Add a site
 
 Run `site-hosting plan example.com`, then `site-hosting add example.com` as the operator on the server.

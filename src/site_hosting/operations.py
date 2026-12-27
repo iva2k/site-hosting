@@ -51,12 +51,13 @@ def apply(inventory, names, shared=False):
             continue
         if not names:
             try:
-                deployed(domain, domain.name + ".conf", prefix)
-                if conf_current(domain, prefix):
-                    continue
+                contents = deployed(domain, domain.name + ".conf", prefix)
             except FileNotFoundError:
                 if not domain.site.get("conf_command"):
                     print(f"{domain.name}: no conf deployed yet")
+                    continue
+            else:
+                if conf_current(domain, contents):
                     continue
         if domain.site.get("conf_command"):
             print(domain.site["conf_command"])

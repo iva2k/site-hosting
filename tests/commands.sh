@@ -34,10 +34,40 @@ runuser -u nobody -- "$cli" check --config "$config" --only vhost --json >/tmp/r
 [[ $code == 2 ]]
 grep -q skipped /tmp/report
 
-# A second site keeps the runner's own key untouched.
+# Other sites keep the runner's own key untouched.
 setup=scripts/site-setup.sh
 keys=/home/deploy-rotate-test/.ssh/authorized_keys
 for k in old new; do ssh-keygen -q -t ed25519 -N '' -f /tmp/"$k"; done
+
+# Discover the deploy account from the directory, even before the first upload.
+custom=/var/www/custom.test/custom.test.conf
+sed 's/example\.test/custom.test/g' "$config" >/tmp/custom.yaml
+apply=("$cli" apply-conf --config /tmp/custom.yaml)
+check=("$cli" check --config /tmp/custom.yaml --only vhost --json)
+"${apply[@]}" >/tmp/report
+grep -Fq 'no conf deployed yet' /tmp/report
+"$setup" custom.test --user publisher --public-key /tmp/old.pub >/dev/null
+"${apply[@]}" >/tmp/report
+grep -Fq 'no conf deployed yet' /tmp/report
+runuser -u publisher -- mkdir /var/www/custom.test/html
+sed 's/example\.test/custom.test/g' "$installed" | runuser -u publisher -- tee "$custom" >/dev/null
+printf 'y\n' | script -qec 'bin/site-hosting apply-conf --config /tmp/custom.yaml' /dev/null
+"${apply[@]}"
+"${check[@]}" >/tmp/report
+jq -e '.[0].code == 0' /tmp/report
+
+# Even when the operator is root, only the deploy user may read the file.
+chmod 000 "$custom"
+code=0
+"${apply[@]}" >/tmp/report 2>&1 || code=$?
+[[ $code == 2 ]]
+grep -Fq 'Permission denied' /tmp/report
+code=0
+"${check[@]}" >/tmp/report || code=$?
+[[ $code == 2 ]]
+jq -e '.[0] | .code == 2 and (.message | contains("Permission denied")) and .fix != "sudo -v"' /tmp/report
+chmod 640 "$custom"
+
 for bad in /tmp/new /dev/null; do
   if "$setup" rotate.test --public-key "$bad"; then exit 1; fi
   test ! -e /var/www/rotate.test
