@@ -11,6 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import resource
 from .checks import APACHE
 from .sites import DEFAULT, load
 
@@ -46,12 +47,12 @@ def settings(port, page):
     return {
         PORTS: ports,
         STATUS: "# Keep mod_status available without a public handler.\nExtendedStatus On\n",
-        PAGE: page.read_text("utf-8")
-        if page
-        else "<!doctype html><title>Site pending</title><p>Site pending</p>\n",
+        PAGE: (page or resource("apache/parking.html")).read_text("utf-8"),
+        PAGE.with_name("robots.txt"): "User-agent: *\nDisallow: /\n",
         PARK: f"""<VirtualHost *:{port}>
     ServerName parking.invalid
     DocumentRoot {PAGE.parent}
+    AliasMatch "^/(?!robots[.]txt$).*" "{PAGE}"
     <Directory {PAGE.parent}>
         Options None
         AllowOverride None
@@ -60,6 +61,7 @@ def settings(port, page):
     Header always set X-Site-Hosting-Parking "1"
     Header always set Cache-Control "no-store"
     Header always set X-Robots-Tag "noindex, nofollow"
+    CustomLog ${{APACHE_LOG_DIR}}/parking.log "%t %{{Host}}i"
 </VirtualHost>
 """,
     }

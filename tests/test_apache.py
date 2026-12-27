@@ -106,6 +106,12 @@ class Status(unittest.TestCase):
         self.assertEqual(self.status(), apache.KEPT)
         self.assertEqual(self.status(stock=True), 1)
 
+    def test_parking_page(self):
+        self.assertEqual(apache.PAGE.read_bytes(), Path("apache/parking.html").read_bytes())
+        custom = self.root / "custom.html"
+        custom.write_text("My own page")
+        self.assertEqual(apache.settings(880, custom)[apache.PAGE], "My own page")
+
     def test_listener_elsewhere(self):
         (self.root / "conf-enabled/port.conf").write_text("Listen 127.0.0.1:880\n")
         apache.PORTS.write_text("Listen 80\n")

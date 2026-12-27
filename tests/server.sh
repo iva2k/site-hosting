@@ -27,6 +27,15 @@ EOF
 apache2ctl start
 bin/site-hosting apache install
 bin/site-hosting apache status
+for path in / /some/deep/path /assets/ /favicon.ico; do
+  curl -fsS -D /tmp/headers -H 'Host: reserved.test' "http://127.0.0.1:880$path" >/tmp/parked
+  cmp apache/parking.html /tmp/parked
+  grep -qi '^X-Site-Hosting-Parking: 1' /tmp/headers
+  grep -qi '^Content-Type: text/html' /tmp/headers
+done
+curl -fsS -H 'Host: reserved.test' http://127.0.0.1:880/robots.txt | grep -Fx 'Disallow: /'
+grep -E '^\[[^]]+\] reserved\.test$' /var/log/apache2/parking.log
+bin/site-hosting apache test
 scripts/site-apply-conf.sh --shared --yes
 # A disposable SSH account for the workstation path, separate from deploy keys.
 useradd -m -s /bin/bash testoperator
