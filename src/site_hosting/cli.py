@@ -77,7 +77,10 @@ def run() -> int:
         )
         action.add_argument("--page", type=Path, help="custom parking page")
         action.add_argument(
-            "--reinstall", action="store_true", help="replace changed files after showing the diff"
+            "--reinstall",
+            nargs="*",
+            choices=("ports.conf", "status.conf", "000-parking.conf", "index.html", "robots.txt"),
+            help="replace changed files by name (omit names for all settings, keeping a custom page)",
         )
         action.add_argument("--restart", action="store_true", help=argparse.SUPPRESS)
     machine = commands.add_parser("server", help="Manage SSH access")

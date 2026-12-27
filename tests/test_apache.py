@@ -79,8 +79,8 @@ class Status(unittest.TestCase):
         self.root = root
         paths = dict(
             APACHE=root,
-            PARK=root / "sites-available/park",
-            LINK=root / "sites-available/park",
+            PARK=root / "sites-available/000-parking.conf",
+            LINK=root / "sites-available/000-parking.conf",
             PAGE=root / "page/index.html",
             PORTS=root / "ports.conf",
             STATUS=root / "mods-available/status.conf",
@@ -93,10 +93,56 @@ class Status(unittest.TestCase):
         for path, text in apache.settings(880, None).items():
             path.write_bytes(text.encode())
 
-    def status(self, page=None, stock=False):
-        options = argparse.Namespace(port=880, page=page, reinstall=False, action="status")
-        with contextlib.redirect_stdout(io.StringIO()), patch.object(apache, "stock", lambda path: stock):
+    def status(self, page=None, stock=False, reinstall=None, action="status"):
+        options = argparse.Namespace(port=880, page=page, reinstall=reinstall, action=action, restart=False)
+        self.log = io.StringIO()
+        with contextlib.redirect_stdout(self.log), patch.object(apache, "stock", lambda path: stock):
             return apache.install(options)
+
+    def test_operator_vhost(self):
+        apache.PARK.write_text("operator vhost")
+        apache.PAGE.unlink()
+        apache.PAGE.with_name("robots.txt").unlink()
+        with patch.object(apache, "probe", return_value=(200, {}, b"")) as probe:
+            self.assertEqual(self.status(), apache.KEPT)
+            probe.assert_called_once_with(880, "unassigned.invalid", "/")
+            self.assertIn("without X-Site-Hosting-Parking", self.log.getvalue())
+            self.assertNotIn(f"--- {apache.PAGE}", self.log.getvalue())
+            self.assertNotIn(f"--- {apache.PAGE.with_name('robots.txt')}", self.log.getvalue())
+            probe.return_value = (200, {"X-Site-Hosting-Parking": "1"}, b"")
+            self.assertEqual(self.status(), apache.KEPT)
+            self.assertNotIn("Warning", self.log.getvalue())
+            probe.side_effect = ConnectionRefusedError()
+            self.assertEqual(self.status(), apache.KEPT)
+            self.assertIn("cannot check", self.log.getvalue())
+        self.assertEqual(self.status(reinstall=["000-parking.conf"]), 1)
+        self.assertIn(f"--- {apache.PAGE}", self.log.getvalue())
+
+    def test_selective_install(self):
+        apache.PARK.write_text("operator vhost")
+        apache.STATUS.write_text("changed")
+        apache.PORTS.write_text("Listen 80\n")
+        apache.PAGE.unlink()
+        with (
+            patch.object(apache.os, "geteuid", return_value=0, create=True),
+            patch.object(apache.subprocess, "run"),
+        ):
+            self.assertEqual(self.status(reinstall=["status.conf"], action="install"), apache.KEPT)
+            self.assertEqual(apache.PORTS.read_text(), "Listen 80\n")
+            self.assertEqual(apache.PARK.read_text(), "operator vhost")
+            self.assertFalse(apache.PAGE.exists())
+            self.assertEqual(apache.STATUS.read_text(), apache.settings(880, None)[apache.STATUS])
+            self.assertEqual(self.status(reinstall=["ports.conf", "000-parking.conf"], action="install"), 0)
+            self.assertTrue(apache.PAGE.exists())
+            self.assertEqual(self.status(), 0)
+
+    def test_replace_page_only_by_name(self):
+        apache.PAGE.write_text("mine")
+        apache.STATUS.write_text("changed")
+        self.assertEqual(self.status(reinstall=[]), 1)
+        self.assertNotIn("index.html", self.log.getvalue())
+        self.assertEqual(self.status(reinstall=["index.html"]), 1)
+        self.assertIn("index.html", self.log.getvalue())
 
     def test_kept_files(self):
         self.assertEqual(self.status(), 0)

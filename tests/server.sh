@@ -36,6 +36,30 @@ done
 curl -fsS -H 'Host: reserved.test' http://127.0.0.1:880/robots.txt | grep -Fx 'Disallow: /'
 grep -E '^\[[^]]+\] reserved\.test$' /var/log/apache2/parking.log
 bin/site-hosting apache test
+
+# An operator's default vhost uses a different directory and omits the marker.
+parking=/etc/apache2/sites-available/000-parking.conf
+root=/var/www/site-hosting-parking
+status=/etc/apache2/mods-available/status.conf
+mv "$root" /var/www/operator
+sed -i -e 's/site-hosting-parking/operator/g' -e '/X-Site-Hosting-Parking/d' "$parking"
+cp "$parking" /tmp/operator.conf
+apache2ctl graceful
+sleep 1
+code=0
+bin/site-hosting apache status >/tmp/plan || code=$?
+[[ $code == 3 ]]
+grep -F 'Warning: HTTP 200 without X-Site-Hosting-Parking' /tmp/plan
+echo '# locally changed' >>"$status"
+code=0
+bin/site-hosting apache install --reinstall status.conf >/tmp/plan || code=$?
+[[ $code == 3 && ! -e $root ]]
+cmp "$parking" /tmp/operator.conf
+if grep -Fq 'locally changed' "$status"; then exit 1; fi
+bin/site-hosting apache install --reinstall 000-parking.conf
+sleep 1
+bin/site-hosting apache status
+bin/site-hosting apache test
 scripts/site-apply-conf.sh --shared --yes
 # A disposable SSH account for the workstation path, separate from deploy keys.
 useradd -m -s /bin/bash testoperator

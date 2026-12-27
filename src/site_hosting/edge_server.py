@@ -229,7 +229,7 @@ apply() {
   "$DIR/bin/site-hosting" apache install --port "${LISTEN##*:}" "${extra[@]}" || rc=$?
   case $rc in
     0) ;;
-    3) echo "warn: changed Apache settings were kept: to replace them, sudo $DIR/bin/site-hosting apache install --port ${LISTEN##*:} --reinstall" ;;
+    3) echo "warn: changed Apache settings were kept. Review individual files with $DIR/bin/site-hosting apache status --port ${LISTEN##*:}" ;;
     *) echo "error: installing the Apache settings failed"; return 1 ;;
   esac
   echo "  $DIR at $(g log -1 --format='%h %s')"

@@ -47,8 +47,6 @@ def settings(port, page):
     return {
         PORTS: ports,
         STATUS: "# Keep mod_status available without a public handler.\nExtendedStatus On\n",
-        PAGE: (page or resource("apache/parking.html")).read_text("utf-8"),
-        PAGE.with_name("robots.txt"): "User-agent: *\nDisallow: /\n",
         PARK: f"""<VirtualHost *:{port}>
     ServerName parking.invalid
     DocumentRoot {PAGE.parent}
@@ -64,37 +62,64 @@ def settings(port, page):
     CustomLog ${{APACHE_LOG_DIR}}/parking.log "%t %{{Host}}i"
 </VirtualHost>
 """,
+        PAGE: (page or resource("apache/parking.html")).read_text("utf-8"),
+        PAGE.with_name("robots.txt"): "User-agent: *\nDisallow: /\n",
     }
+
+
+def check_parking_header(port):
+    try:
+        status, headers, _ = probe(port, "unassigned.invalid", "/")
+    except (OSError, http.client.HTTPException) as error:
+        print(f"Warning: cannot check the parking response on port {port}: {error}")
+        return
+    if "X-Site-Hosting-Parking" not in headers:
+        print(f"Warning: HTTP {status} without X-Site-Hosting-Parking on port {port}. Check the first vhost.")
 
 
 def install(options):
     desired = settings(options.port, options.page)
+    selected = options.reinstall or ()
+    replace_all = options.reinstall == []  # bare --reinstall
     changed = {}
     skipped = False
+    custom_vhost = False
     for path, text in desired.items():
+        # Decide the vhost first. A retained vhost owns its entire document root.
+        if custom_vhost and path.parent == PAGE.parent:
+            continue
         if path.is_symlink():
             raise ValueError(f"refusing to replace symlink {path}")
         old = path.read_text("utf-8") if path.exists() else None
         if old == text:
             continue
-        if path == PAGE and old is not None and not options.page:
+        if path == PAGE and old is not None and not options.page and path.name not in selected:
             continue  # the operator's own parking page
         print(
             "".join(
                 difflib.unified_diff((old or "").splitlines(True), text.splitlines(True), str(path), "proposed")
             )
         )
-        if old is not None and path != PORTS and not options.reinstall and not stock(path):
-            print(f"Keeping {path}. Review and use --reinstall to replace.")
-            skipped = True
-        else:
+        if (
+            old is None
+            or replace_all
+            or path.name in selected
+            or (not selected and (path == PORTS or stock(path)))
+        ):
             changed[path] = text
+        else:
+            print(f"Keeping {path}. Review and use --reinstall {path.name} to replace.")
+            skipped = True
+            if path == PARK:
+                custom_vhost = True
     link = LINK.resolve() != PARK
     if link and (LINK.exists() or LINK.is_symlink()):
         raise ValueError("unexpected parking link: " + str(LINK))
     if link:
         print("Enable", PARK)
     if options.action == "status":
+        if custom_vhost:
+            check_parking_header(options.port)
         return 1 if link or changed else KEPT * skipped
     if not hasattr(os, "geteuid") or os.geteuid() != 0:
         raise ValueError("run sudo site-hosting apache install")

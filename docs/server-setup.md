@@ -12,17 +12,40 @@ From your machine, `python edge/deploy.py user@host --server-only` does steps 1 
 
 After installing the checkout and enabling headers, review `site-hosting apache status`.
 Run `sudo site-hosting apache install` to configure the loopback port, disable the default :80
-vhost and install missing settings. It replaces the package's own mods-available/status.conf, but keeps
-files you changed: `status` and `install` then exit 3. Review them with `status` before using `--reinstall`
-to replace them with backups. Use `--page FILE` for a custom parking page, which later runs keep.
-A `Listen` on the port in another Apache file is kept too.
+vhost and install missing settings. It updates `ports.conf` and replaces the distribution's original
+`mods-available/status.conf`. It keeps a `Listen` on the port in another Apache file.
+When the only differences are files you changed and the command keeps, `status` exits 3.
+It exits 1 when there is work to do and 0 when everything matches. An install that keeps changes
+exits 3 even if it updated other files.
+
+To replace specific changed files, review the diff and use the same names for both commands.
+
+```bash
+site-hosting apache status --reinstall ports.conf status.conf
+sudo site-hosting apache install --reinstall ports.conf status.conf
+```
+
+Missing settings still get installed. Each replacement leaves a backup next to the original.
+Bare `--reinstall` replaces all changed settings, including a custom vhost. It keeps an existing
+page unless you supply `--page FILE`. To upgrade the old “Site pending” page and vhost together,
+review and install with `--reinstall 000-parking.conf index.html`.
+
+The packaged parking vhost serves the reserved name on every path except `/robots.txt`, which
+disallows crawling. Its `parking.log` records the time and Host header only. To use your own HTML,
+pass `--page FILE` at installation. To change an existing page, add `--reinstall index.html`.
+Later runs keep that page.
+
+You can keep your own `sites-available/000-parking.conf` and document root. While that vhost is
+kept, the installer skips both `index.html` and `robots.txt`. Load the vhost first on the edge's
+Apache port (check `apache2ctl -S`) so unknown names reach it. Return HTTP 200 and include
+`Header always set X-Site-Hosting-Parking "1"`. Both `check` and `apache test` use this header
+to identify parking. `status` warns if the running fallback vhost omits it.
 
 Run `site-hosting apache test` to check each name on loopback with the edge's HTTPS header,
 the parking response for an unknown name and whether Apache exposes its status page.
 With `--config FILE` or the default `/etc/site-hosting/sites.yaml`, it checks exact canonical redirects too.
 Without either, it uses the names and aliases from `apache2ctl -S` on the selected port and expects
 the first vhost to handle parking.
-
 
 ```bash
 sudo a2enmod rewrite remoteip deflate expires
