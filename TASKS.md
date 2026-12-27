@@ -138,4 +138,6 @@ Later work; nothing waits for it. The parking page is what a name with a route a
 
 ### [Bugs]
 
-* [ ] 050 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 050 | P2 | [BUG] Prompt for sudo during interactive site setup when only the probe is passwordless. #### In 1.0.0, `checks.privileged()` treats a successful `sudo -n true` as permission to run other commands. With a password exemption for `true` alone, `operations.root_command()` skips `sudo -v` and `add` fails at `sudo -n site-setup.sh` after creating the repository. / Let sudo prompt on the server terminal when needed for interactive `add`, `new-key` and `apply-conf`, including over SSH. Keep root and passwordless use working and leave read-only checks, JSON and noninteractive runs prompt-free. Never replay a failed setup to obtain credentials. / Fix the same assumption in both the inspection and privileged steps of `edge_server.py` so `edge deploy --server-only` can install the fix under that sudo policy. / Test both paths with a fake sudo that allows `true` but requires authentication for setup. Cover successful and cancelled authentication, command failure without a second execution, and retry of `add` with an existing empty repository. |
+
+* [ ] 051 | P5 | _next_id: duplicate this line for a new task and bump this id |
