@@ -86,6 +86,29 @@ if "$setup" custom.test --user publisher --keep-user --only-key /tmp/old.pub >/d
 chown publisher /var/www/custom.test
 cmp /home/publisher/.ssh/authorized_keys /tmp/publisher-keys
 
+# a-b.test and a.b.test share a default login. Never recommend reassigning it.
+"$setup" a-b.test --public-key /tmp/old.pub >/dev/null
+collision=/home/deploy-a-b-test/.ssh/authorized_keys
+cp "$collision" /tmp/collision-keys
+mkdir /var/www/a.b.test
+if message=$("$setup" a.b.test --user root --keep-user --public-key /tmp/new.pub 2>&1); then exit 1; fi
+[[ $message == *"deploy-a-b-test already exists"* && $message != *"run: sudo"* ]]
+cmp "$collision" /tmp/collision-keys
+[[ $(stat -c %U /var/www/a.b.test) == root ]]
+
+# Both recovery hints must target the original site tree.
+mkdir -p /srv/sites/rooted.test
+if message=$("$setup" rooted.test --root /srv/sites --user root --keep-user --public-key /tmp/new.pub 2>&1); then exit 1; fi
+[[ $message == *"run: sudo /repo/scripts/site-setup.sh rooted.test --root /srv/sites" ]]
+"$setup" legacy.test --root /srv/sites --user legacy --no-gate >/dev/null
+legacy=("$setup" legacy.test --root /srv/sites --user legacy)
+if message=$("${legacy[@]}" --keep-user --public-key /tmp/new.pub 2>&1); then exit 1; fi
+[[ $message == *"run: sudo /repo/scripts/site-setup.sh legacy.test --root /srv/sites --user legacy" ]]
+"${legacy[@]}" >/dev/null
+"${legacy[@]}" --keep-user --public-key /tmp/new.pub >/dev/null
+grep -Fq '/site-deploy-gate.sh /srv/sites/legacy.test"' /home/legacy/.ssh/authorized_keys
+test ! -e /var/www/legacy.test
+
 # A site from before the gate stops with the command that fixes it, which works.
 # Another site's key gets no such advice: that command would redirect it.
 "$setup" older.test --no-gate >/dev/null

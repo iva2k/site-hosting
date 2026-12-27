@@ -197,8 +197,11 @@ After an interruption run `new-key` again to complete rotation.
 uses `site-setup.sh --keep-user` to verify ownership and check the account's authorized keys.
 A custom account needs an existing key gated to this site. Rotation stops if any key uses a
 different gate or has none, since retiring old keys replaces the entire authorized keys file.
-It also stops if root owns the directory. When a plain `site-setup.sh` run would fix the site, the
-error gives the command; run it, then repeat `new-key` or `add`.
+If root owns the directory, rotation suggests a setup command only when the default account
+name is valid and unused. Two sites such as `a-b.test` and `a.b.test` have the same default
+account name. Reusing it could redirect another site's keys. Verify the site's dedicated
+account before choosing `--user`. Recovery commands preserve a custom `--root` directory.
+After correcting the account or gate, repeat `new-key` or `add`.
 
 For manual rotation with an external ed25519 key, use `site-setup.sh --public-key FILE`, then
 `--only-key FILE` after proving the new key. Include the same `--user NAME` on every manual

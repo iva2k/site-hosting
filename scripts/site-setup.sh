@@ -124,11 +124,14 @@ else
   key_opts="restrict,command=\"$gate $site_dir\""
 fi
 # Validate before changing anything, including creating a user.
+if [ -n "$key_file" ]; then
+  [ "$new_key$no_gate" = 00 ] || die "external keys require the gate and exclude --new-key"
+fi
 if [ "$keep_user" = 1 ]; then
   [ -n "$key_file" ] || die "--keep-user requires --public-key or --only-key"
+  repair="sudo $script_dir/site-setup.sh $site"
+  if [ "$root_dir" != /var/www ]; then repair+=" --root $root_dir"; fi
   uid=$(id -u "$user" 2>/dev/null || true)
-  [ "$uid" != 0 ] ||
-    die "cannot use root as a deploy account; to give $site_dir to $default_user, run: sudo $script_dir/site-setup.sh $site"
   if [ -e "$site_dir" ] || [ -L "$site_dir" ]; then
     [ -d "$site_dir" ] && [ ! -L "$site_dir" ] || die "$site_dir is not a real directory"
     [ -n "$uid" ] && [ "$uid" = "$(stat -c %u -- "$site_dir")" ] ||
@@ -136,9 +139,17 @@ if [ "$keep_user" = 1 ]; then
   elif [ "$user" != "$default_user" ] || [ "$only" = 1 ]; then
     die "$site_dir is missing"
   fi
+  if [ "$uid" = 0 ]; then
+    # Different site names can produce the same default login. A plain run
+    # would redirect that login's existing keys, even those for another site.
+    [ "${#default_user}" -le 32 ] || die "cannot use root; choose a shorter dedicated account with --user"
+    if id "$default_user" >/dev/null 2>&1; then
+      die "cannot use root; $default_user already exists and may serve another site. Verify the site's dedicated account before using --user"
+    fi
+    die "cannot use root as a deploy account; to give $site_dir to $default_user, run: $repair"
+  fi
 fi
 if [ -n "$key_file" ]; then
-  [ "$new_key$no_gate" = 00 ] || die "external keys require the gate and exclude --new-key"
   if [ "$key_file" = - ]; then key_file=/dev/stdin; fi
   mapfile -t lines < "$key_file"
   [ "${#lines[@]}" = 1 ] || die "expected one public key"
@@ -173,7 +184,7 @@ if [ -n "$key_file" ]; then
   done <<< "$keys"
   # Only after the loop: a plain run would point another site's key here too.
   [ "$old_key" = 0 ] ||
-    die "$user has an older key without the current gate; if it belongs to $site, run: sudo $script_dir/site-setup.sh $site --user $user"
+    die "$user has an older key without the current gate; if it belongs to $site, run: $repair --user $user"
   if [ "$keep_user" = 1 ] && [ "$user" != "$default_user" ] && [ "$site_key" = 0 ]; then
     die "no key for $site_dir identifies $user as its deploy user"
   fi
