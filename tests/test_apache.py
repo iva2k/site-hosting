@@ -1,6 +1,7 @@
 import argparse
 import contextlib
 import io
+import shlex
 import tempfile
 import unittest
 from pathlib import Path
@@ -176,8 +177,8 @@ class Status(unittest.TestCase):
         for path, text in apache.settings(880, None).items():
             path.write_bytes(text.encode())
 
-    def status(self, page=None, stock=False, reinstall=None, action="status"):
-        options = argparse.Namespace(port=880, page=page, reinstall=reinstall, action=action, restart=False)
+    def status(self, page=None, stock=False, reinstall=None, action="status", port=880):
+        options = argparse.Namespace(port=port, page=page, reinstall=reinstall, action=action, restart=False)
         self.log = io.StringIO()
         with contextlib.redirect_stdout(self.log), patch.object(apache, "stock", lambda path: stock):
             return apache.install(options)
@@ -276,6 +277,30 @@ class Status(unittest.TestCase):
         self.assertNotIn(hint, self.log.getvalue())
         self.assertEqual(self.status(), 0)
         self.assertNotIn(hint, self.log.getvalue())
+
+    def test_hints_are_complete_commands(self):
+        command = "sudo site-hosting apache install --port 8880 "
+        for path, text in apache.settings(8880, None).items():
+            path.write_bytes(text.encode())
+        apache.PARK.write_text(apache.OLD_VHOST.format(port=8880, root=apache.PAGE.parent))
+        apache.PAGE.write_bytes(apache.OLD_PAGE.encode())
+        apache.STATUS.write_text("changed")
+        with patch.object(apache, "check_parking_header"):
+            self.assertEqual(self.status(port=8880), apache.KEPT)
+            lines = self.log.getvalue().splitlines()
+            for files in ("status.conf", "000-parking.conf", "000-parking.conf index.html"):
+                self.assertTrue(
+                    any(line.endswith(": " + command + "--reinstall " + files) for line in lines), files
+                )
+            # Without --page, the command would write the packaged page.
+            page = self.root / "my page.html"
+            page.write_text("mine")
+            write = command + shlex.join(["--page", str(page), "--reinstall", "index.html"])
+            self.assertEqual(self.status(port=8880, page=page), apache.KEPT)
+            self.assertIn(f"anyway: {write}\n", self.log.getvalue())
+        self.install(port=8880, reinstall=["000-parking.conf"])
+        self.assertEqual(self.status(port=8880, page=page), apache.KEPT)
+        self.assertIn(f"review: {write}\n", self.log.getvalue())
 
     def test_missing_page_of_old_vhost(self):
         old = apache.OLD_VHOST.format(port=880, root=apache.PAGE.parent)

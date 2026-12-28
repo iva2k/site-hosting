@@ -5,6 +5,7 @@ import hashlib
 import http.client
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -97,9 +98,16 @@ def check_parking_header(port):
         print(f"Warning: HTTP {status} without X-Site-Hosting-Parking on port {port}. Check the first vhost.")
 
 
-def hint_old_page():
+def replacing(options, *paths):
+    """The complete command that replaces these files. Without --port it would move them to 880."""
+    page = ["--page", str(options.page)] if options.page and PAGE in paths else []
+    args = ["--port", str(options.port), *page, "--reinstall", *(path.name for path in paths)]
+    return "sudo site-hosting apache install " + shlex.join(args)
+
+
+def hint_old_page(options):
     if PAGE.is_file() and PAGE.read_bytes() == OLD_PAGE.encode():
-        print(f"{PAGE} is the page of release 1.0.0. Use --reinstall {PARK.name} {PAGE.name} for the new one.")
+        print(f"{PAGE} is the page of release 1.0.0. For the new one: {replacing(options, PARK, PAGE)}")
 
 
 def install(options):
@@ -116,9 +124,9 @@ def install(options):
             # The vhost of 1.0.0 serves this page, so a missing one is written back.
             if not (path == PAGE and released and not PAGE.exists()):
                 if path == PAGE and options.page:
-                    print(f"Ignoring --page: {PARK} is kept. Use --reinstall {PAGE.name} to write {PAGE} anyway.")
+                    print(f"Ignoring --page: {PARK} is kept. To write {PAGE} anyway: {replacing(options, PAGE)}")
                 elif path == PAGE and released:
-                    hint_old_page()  # not for an operator's own vhost, which the hint would replace
+                    hint_old_page(options)  # not for an operator's own vhost, which the hint would replace
                 continue
         if path.is_symlink():
             raise ValueError(f"refusing to replace symlink {path}")
@@ -126,7 +134,7 @@ def install(options):
         if old == text:
             continue
         if path == PAGE and old is not None and not options.page and path.name not in selected:
-            hint_old_page()
+            hint_old_page(options)
             continue  # the operator's own parking page
         print(
             "".join(
@@ -141,7 +149,7 @@ def install(options):
         ):
             changed[path] = text
         else:
-            print(f"Keeping {path}. Review and use --reinstall {path.name} to replace.")
+            print(f"Keeping {path}. To replace it after a review: {replacing(options, path)}")
             skipped = True
             if path == PARK:
                 custom_vhost = True

@@ -147,8 +147,27 @@ bin/site-hosting apache install --reinstall 000-parking.conf
 sleep 1
 bin/site-hosting apache status
 
-# Keeping an unconverted ports.conf keeps the default vhost.
+# The upgrade that status prints works as it stands, also on another port.
 ports=/etc/apache2/ports.conf
+sed -i.880 's/:880$/:8880/' "$ports"
+PYTHONPATH=src python3 -c 'from site_hosting.apache import *; PARK.write_text(OLD_VHOST.format(port=8880, root=PAGE.parent)); PAGE.write_text(OLD_PAGE)'
+apache2ctl restart
+sleep 1
+code=0
+bin/site-hosting apache status --port 8880 >/tmp/plan || code=$?
+[[ $code == 3 ]]
+hint=$(sed -n 's/^.*For the new one: sudo site-hosting //p' /tmp/plan)
+read -ra hint <<<"$hint"
+bin/site-hosting "${hint[@]}"
+sleep 1
+bin/site-hosting apache status --port 8880
+bin/site-hosting apache test --port 8880 --config "$parked"
+mv "$ports.880" "$ports"
+bin/site-hosting apache install --reinstall 000-parking.conf
+sleep 1
+bin/site-hosting apache status
+
+# Keeping an unconverted ports.conf keeps the default vhost.
 default=/etc/apache2/sites-enabled/000-default.conf
 cp "$ports" /tmp/ports.conf
 echo 'Listen 80' >"$ports"

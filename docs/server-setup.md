@@ -29,7 +29,8 @@ Missing settings still get installed. The default :80 vhost stays while a `ports
 changes is kept. Each replacement leaves a backup next to the original.
 Bare `--reinstall` replaces all changed settings, including a custom vhost. It keeps an existing
 page unless you supply `--page FILE`. To upgrade the old “Site pending” page and vhost together,
-review and install with `--reinstall 000-parking.conf index.html`.
+review and install with `--reinstall 000-parking.conf index.html`. If Apache's port isn't 880, add `--port` to every
+command. The commands that `status` and `install` print include it.
 
 The packaged parking vhost serves the reserved name on every path except `/robots.txt`, which
 disallows crawling. Its `parking.log` records the time and Host header only. To use your own HTML,
