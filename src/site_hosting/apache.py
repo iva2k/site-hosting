@@ -260,9 +260,9 @@ def probe(port, name, url):
 
 
 def loops(name, location):
-    """Tell whether a redirect leads back to https://<name>/, the page that was asked for."""
-    page = f"https://{name}/"
-    return urljoin(page, location).lower() in (page, page[:-1], f"https://{name}:443/", f"https://{name}:443")
+    """Tell whether a redirect leads back to https://<name>/. The edge sends http://<name>/ there too."""
+    target = urljoin(f"https://{name}/", location).lower()
+    return bool(re.fullmatch(rf"(https://{re.escape(name)}(:443)?|http://{re.escape(name)}(:80)?)/?", target))
 
 
 def test(options):

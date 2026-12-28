@@ -49,7 +49,7 @@ the parking response for an unknown name and whether Apache exposes its status p
 With `--config FILE` or the default `/etc/site-hosting/sites.yaml`, it checks exact canonical redirects too.
 Without either, it uses the names and aliases from `apache2ctl -S` on the selected port and expects
 the first vhost to handle parking. A name fails if Apache hides its vhost behind one for a more exact
-address or port, or if it redirects to itself.
+address or port, or if it redirects to itself, over https or http.
 
 ```bash
 sudo a2enmod rewrite remoteip deflate expires

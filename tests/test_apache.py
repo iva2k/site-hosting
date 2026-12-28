@@ -82,17 +82,25 @@ class ApacheTest(unittest.TestCase):
                 "GET", "/", headers={"Host": "example.test", "X-Forwarded-Proto": "https"}
             )
 
+    def test_page_is_ascii(self):
+        # install() prints the page's diff, also where the locale isn't UTF-8.
+        self.assertTrue(Path("apache/parking.html").read_bytes().isascii())
+
     def test_redirect_loop(self):
         for location in (
             "https://www.example.test/",
             "https://WWW.example.test",
             "https://www.example.test:443/",
+            "http://www.example.test/",
+            "http://www.example.test",
+            "http://www.example.test:80/",
             "/",
         ):
             self.assertTrue(apache.loops("www.example.test", location), location)
         for location in (
             "https://example.test/",
-            "http://www.example.test/",
+            "http://example.test/",
+            "http://www.example.test/en/",
             "https://www.example.test/en/",
             "/en/",
         ):

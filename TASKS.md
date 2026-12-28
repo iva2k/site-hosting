@@ -136,7 +136,7 @@ The first of three switches: everything before it changes nothing for a real sit
 
 ## Todo
 
-### [Sprint12 2026-1227] [TO_REVIEW 058] Apache: a finished parking page, and tests that fit a real server
+### [Sprint12 2026-1227] [TO_REVIEW 059] Apache: a finished parking page, and tests that fit a real server
 
 The parking page is what a name with a route and no site shows. Decided 2026-12-26 by the user: the package brings a finished page and complete tests of its own, and an operator who has their own parking page, vhost or tests can keep them.
 
@@ -154,6 +154,8 @@ The parking page is what a name with a route and no site shows. Decided 2026-12-
 
 * [x] 058 | P3 | [BUG] Test sites hidden by an exact address, and redirect loops, in `apache test`. #### Found 2026-12-27 in the fourth review of Sprint12. Both happen without an inventory, and the test exited 0. / With a vhost on `127.0.0.1:880`, Apache never uses those on `*`, but `vhosts()` in `src/site_hosting/apache.py` left their names out. [#057] fixed this for ports only. Test every hidden name. / A site that redirects `https://<name>/` to itself never loads, but any 3xx passed. Fail it, and keep accepting other redirects. RESULT 2026-1227: Fixed both, with unit tests. On a real Apache the Docker suite gets `FAILED / HTTP 200 (parked)` for a site hidden by an exact address and `FAILED / HTTP 301 redirects to itself` for a loop, each with exit code 1. Unit tests, Ruff, mypy, ShellCheck of the changed script and the Docker suite passed. | 057
 
+* [x] 059 | P3 | [BUG] Catch redirect loops over http in `apache test`, and keep the parking page in ASCII. #### Found 2026-12-27 in the fifth review of Sprint12. / Without an inventory, a site that redirects to `http://<its own name>/` passed, but the edge sends http back to https, so it never loads. [#058] compared https addresses only. Count the http forms as loops too. / `apache install` and `status` print the page's diff, and its curly apostrophe stopped them with a UnicodeEncodeError under a locale such as `en_US.ISO-8859-1`. Write the page with escapes. RESULT 2026-1228: Fixed both, with unit tests. On a real Apache the Docker suite gets `FAILED / HTTP 301 redirects to itself` for a loop over http, and the page prints under `en_US.ISO-8859-1`. Unit tests, Ruff, mypy, ShellCheck of the changed script, actionlint and the Docker suite passed. | 058
+
 ### [Bugs]
 
-* [ ] 059 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 060 | P5 | _next_id: duplicate this line for a new task and bump this id |
