@@ -136,7 +136,7 @@ The first of three switches: everything before it changes nothing for a real sit
 
 ## Todo
 
-### [Sprint12 2026-1227] [TO_REVIEW 076] Apache: a finished parking page, and tests that fit a real server
+### [Sprint12 2026-1227] [TO_REVIEW 077] Apache: a finished parking page, and tests that fit a real server
 
 The parking page is what a name with a route and no site shows. Decided 2026-12-26 by the user: the package brings a finished page and complete tests of its own, and an operator who has their own parking page, vhost or tests can keep them.
 
@@ -176,13 +176,15 @@ Decided 2026-12-28 by the user, to end the string of fixes: the list of names be
 
 * [x] 076 | P2 | [BUG] Name the right port and files in the Apache hints. #### Found 2026-12-28 in the review of Sprint12. / On a server whose Apache port is 8880, `apache status` without `--port` printed `--port 880 --reinstall 000-parking.conf`. That command moved the parking vhost to 880 but kept `ports.conf`, so nothing listened there and unknown names on 8880 got another vhost. Name `ports.conf` too when the port has no `Listen`, and say which port the kept vhost is for. / The edge's inspect step suggested `apache status` without the port of the edge config. Print the same command as `apply()`. RESULT 2026-1228: Fixed both. A unit test covers the hint with and without a listener. The Docker suite runs the printed command, and checks both edge messages on port 8880; its `systemctl` stand-in now accepts `restart`. Unit tests, Ruff, mypy, ShellCheck of the changed scripts and the Docker suite passed. | 075
 
+* [x] 077 | P2 | [OPS] Set the version to 1.1.0. #### [#069] releases what `main` holds and stops unless `pyproject.toml` says 1.1.0. RESULT 2026-1228: Set it. The release guard tests passed, and so did the wheel test on a build of 1.1.0. | 076
+
 ### [Sprint13] Apache: one tool for the server level, with the client's own parking pages
 
 Decided 2026-12-28 by the user: this package manages Apache's port, status page and parking page alone, so that a client needs no Apache scripts of its own. It brings a default parking page, which a client can replace for all names or for single ones. [#065] and [#066] are follow-ups from the Sprint12 review of 2026-12-28. Nothing here blocks Sprint12.
 
 Two releases belong to this sprint, each a step of the user's: [#069] publishes Sprint12's work, and [#071] publishes this sprint's. The version in `pyproject.toml` must be merged before each one: 1.1.0 with Sprint12's pull request, 1.2.0 with this sprint's.
 
-* [ ] 069 | P2 | [HUMAN] Release 1.1.0, with Sprint12's `apache test`. #### After Sprint12's pull request, which also sets the version to 1.1.0, is merged. The run moves `v1` and publishes the package; it waits until you approve the `pypi` environment in the browser. See README "Versioning". / CMD: `git fetch -q origin && git grep -q '^version = "1.1.0"' origin/main -- pyproject.toml && gh workflow run ci.yml --ref main && sleep 10 && gh run watch --exit-status "$(gh run list -w ci.yml -e workflow_dispatch -L 1 --json databaseId --jq '.[0].databaseId')"` / CHECK: `git ls-remote --exit-code origin refs/tags/v1.1.0 && curl -sf -o /dev/null https://pypi.org/pypi/iva2k-site-hosting/1.1.0/json` / Clients that call `apache test` with an inventory need this release. | 064
+* [ ] 069 | P2 | [HUMAN] Release 1.1.0, with Sprint12's `apache test`. #### After Sprint12's pull request, which also sets the version to 1.1.0, is merged. The run moves `v1` and publishes the package; it waits until you approve the `pypi` environment in the browser. See README "Versioning". / CMD: `git fetch -q origin && git grep -q '^version = "1.1.0"' origin/main -- pyproject.toml && gh workflow run ci.yml --ref main && sleep 10 && gh run watch --exit-status "$(gh run list -w ci.yml -e workflow_dispatch -L 1 --json databaseId --jq '.[0].databaseId')"` / CHECK: `git ls-remote --exit-code origin refs/tags/v1.1.0 && curl -sf -o /dev/null https://pypi.org/pypi/iva2k-site-hosting/1.1.0/json` / Clients that call `apache test` with an inventory need this release. | 077
 
 * [ ] 065 | P3 | [FEATURE] Record what `apache install` writes, to tell its own files from the operator's. #### Without a record, a file that a former release wrote looks like the operator's edit. An untouched parking vhost of 1.0.0 is kept with exit code 3, and [#055] and [#056] had to embed the text of 1.0.0 to give a hint; each later change of a template would need the same. `install --port 8080` on an unedited server adds the new `Listen` but keeps parking on 880. / Save a hash of each file at install, in a place only root can write. A file that matches its hash is ours: update it without `--reinstall`. Any other file is the operator's and stays, as today; a page from `--page` stays the operator's too. A missing or damaged record means unknown, so the file is kept. Write the record only after Apache has accepted the change, and leave it as it was after a rollback. / Accept the unedited vhost and page of 1.0.0 as ours once, and remove the hint. / Decide what a changed port does to the old `Listen`: `ports.conf` is edited in place, not written from a template. / Check: unit tests and the throwaway server, for an upgrade from 1.0.0, a changed template, an edited file, a changed port and a rollback. | 064
 
@@ -204,4 +206,4 @@ Two releases belong to this sprint, each a step of the user's: [#069] publishes 
 
 ### [Bugs]
 
-* [ ] 077 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 078 | P5 | _next_id: duplicate this line for a new task and bump this id |
