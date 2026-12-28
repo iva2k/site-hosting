@@ -136,7 +136,7 @@ The first of three switches: everything before it changes nothing for a real sit
 
 ## Todo
 
-### [Sprint12 2026-1227] [TO_REVIEW 072] Apache: a finished parking page, and tests that fit a real server
+### [Sprint12 2026-1227] [TO_REVIEW 073] Apache: a finished parking page, and tests that fit a real server
 
 The parking page is what a name with a route and no site shows. Decided 2026-12-26 by the user: the package brings a finished page and complete tests of its own, and an operator who has their own parking page, vhost or tests can keep them.
 
@@ -168,6 +168,8 @@ Decided 2026-12-28 by the user, to end the string of fixes: the list of names be
 
 * [x] 072 | P2 | [BUG] Let `apache test` find `apache2ctl` for a user who isn't root on Debian. #### Found 2026-12-28 in the review of Sprint12. `docs/server-setup.md` recommends `ssh server site-hosting apache test --config -`, but Debian leaves `/usr/sbin` out of that user's PATH, so the command stopped with `No such file or directory: 'apache2ctl'` and exit code 2. The suite missed it: it runs the test as root on Ubuntu. / Fall back to `/usr/sbin/apache2ctl` when the PATH has none. RESULT 2026-1228: Added the fallback for every call in `src/site_hosting/apache.py`, with a unit test. The Docker suite runs the documented command over SSH as a normal user with Debian's PATH. It failed on Debian 13 before the fix and passes there now. Unit tests, Ruff, mypy, ShellCheck of the changed scripts and the Docker suite passed. | 064
 
+* [x] 073 | P3 | [BUG] Restore a missing parking page when the vhost of 1.0.0 is kept. #### Found 2026-12-28 in the review of Sprint12. Since [#049], `apache install` skips the page for any kept vhost, also the unedited one of 1.0.0, which serves that page. If the page was deleted, parked names answered 403 and `install` didn't say why. / Write a missing `index.html` when the vhost is exactly the one 1.0.0 installed. An operator's own vhost still owns its folder. RESULT 2026-1228: Wrote the page back, from `--page` if given, and kept the vhost; `status` reports it as work to do. Unit tests cover both pages and an edited vhost, and the Docker suite covers the packaged page. Confirmed on Debian 13: 403 before the fix, parked with 200 after it. Unit tests, Ruff, mypy, ShellCheck of the changed scripts and the Docker suite passed. | 049
+
 ### [Sprint13] Apache: one tool for the server level, with the client's own parking pages
 
 Decided 2026-12-28 by the user: this package manages Apache's port, status page and parking page alone, so that a client needs no Apache scripts of its own. It brings a default parking page, which a client can replace for all names or for single ones. [#065] and [#066] are follow-ups from the Sprint12 review of 2026-12-28. Nothing here blocks Sprint12.
@@ -196,4 +198,4 @@ Two releases belong to this sprint, each a step of the user's: [#069] publishes 
 
 ### [Bugs]
 
-* [ ] 073 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 074 | P5 | _next_id: duplicate this line for a new task and bump this id |

@@ -128,6 +128,25 @@ rm "$wrong"
 apache2ctl graceful
 sleep 1
 
+# The vhost of 1.0.0 is kept, and its missing page comes back.
+PYTHONPATH=src python3 -c 'from site_hosting.apache import *; PARK.write_text(OLD_VHOST.format(port=880, root=PAGE.parent))'
+cp "$parking" /tmp/old.conf
+rm "$root/index.html"
+apache2ctl graceful
+sleep 1
+code=0
+bin/site-hosting apache status >/tmp/plan || code=$?
+[[ $code == 1 ]]
+code=0
+bin/site-hosting apache install >/tmp/plan || code=$?
+[[ $code == 3 ]]
+cmp "$parking" /tmp/old.conf
+cmp apache/parking.html "$root/index.html"
+bin/site-hosting apache test --config "$parked"
+bin/site-hosting apache install --reinstall 000-parking.conf
+sleep 1
+bin/site-hosting apache status
+
 # Keeping an unconverted ports.conf keeps the default vhost.
 ports=/etc/apache2/ports.conf
 default=/etc/apache2/sites-enabled/000-default.conf

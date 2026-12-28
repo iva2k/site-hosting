@@ -112,11 +112,14 @@ def install(options):
     for path, text in desired.items():
         # Decide the vhost first. A retained vhost owns its entire document root, except for files named.
         if custom_vhost and path.parent == PAGE.parent and path.name not in selected:
-            if path == PAGE and options.page:
-                print(f"Ignoring --page: {PARK} is kept. Use --reinstall {PAGE.name} to write {PAGE} anyway.")
-            elif path == PAGE and PARK.read_text("utf-8") == OLD_VHOST.format(port=options.port, root=PAGE.parent):
-                hint_old_page()  # not for an operator's own vhost, which the hint would replace
-            continue
+            released = PARK.read_text("utf-8") == OLD_VHOST.format(port=options.port, root=PAGE.parent)
+            # The vhost of 1.0.0 serves this page, so a missing one is written back.
+            if not (path == PAGE and released and not PAGE.exists()):
+                if path == PAGE and options.page:
+                    print(f"Ignoring --page: {PARK} is kept. Use --reinstall {PAGE.name} to write {PAGE} anyway.")
+                elif path == PAGE and released:
+                    hint_old_page()  # not for an operator's own vhost, which the hint would replace
+                continue
         if path.is_symlink():
             raise ValueError(f"refusing to replace symlink {path}")
         old = path.read_text("utf-8") if path.exists() else None

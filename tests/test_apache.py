@@ -277,6 +277,27 @@ class Status(unittest.TestCase):
         self.assertEqual(self.status(), 0)
         self.assertNotIn(hint, self.log.getvalue())
 
+    def test_missing_page_of_old_vhost(self):
+        old = apache.OLD_VHOST.format(port=880, root=apache.PAGE.parent)
+        packaged = apache.PAGE.read_text()
+        custom = self.root / "custom.html"
+        custom.write_text("custom")
+        with patch.object(apache, "check_parking_header"):
+            for page, text in ((None, packaged), (custom, "custom")):
+                apache.PARK.write_text(old)
+                apache.PAGE.unlink()
+                self.assertEqual(self.status(page=page), 1)
+                self.assertEqual(self.install(page=page), apache.KEPT)
+                self.assertNotIn("Ignoring --page", self.log.getvalue())
+                self.assertEqual(apache.PAGE.read_text(), text)
+                self.assertEqual(apache.PARK.read_text(), old)
+                self.assertEqual(self.status(), apache.KEPT)
+            # An operator's own vhost may not use the page at all.
+            apache.PARK.write_text(old + "# mine\n")
+            apache.PAGE.unlink()
+            self.assertEqual(self.install(), apache.KEPT)
+            self.assertFalse(apache.PAGE.exists())
+
     def test_replace_page_only_by_name(self):
         apache.PAGE.write_text("mine")
         apache.STATUS.write_text("changed")

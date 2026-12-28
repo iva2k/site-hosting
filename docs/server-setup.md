@@ -38,7 +38,8 @@ images inside the file: a separate `logo.png` or `style.css` next to it is not s
 Later runs keep that page.
 
 You can keep your own `sites-available/000-parking.conf` and document root. While that vhost is
-kept, the installer skips `index.html` and `robots.txt` unless you name them in `--reinstall`. Load the vhost first on the edge's
+kept, the installer skips `index.html` and `robots.txt` unless you name them in `--reinstall`. (With the unedited
+vhost of release 1.0.0, it still writes a missing `index.html`.) Load the vhost first on the edge's
 Apache port (check `apache2ctl -S`) so unknown names reach it. Give it a `ServerName` that no site uses, such as
 `parking.invalid`: without one, Apache gives it the server's own hostname, and it hides a site of that name. Return HTTP 200 and include
 `Header always set X-Site-Hosting-Parking "1"`. Both `check` and `apache test` use this header
