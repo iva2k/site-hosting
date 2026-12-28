@@ -20,8 +20,21 @@ LINK = APACHE / "sites-enabled/000-parking.conf"
 PAGE = Path("/var/www/site-hosting-parking/index.html")
 PORTS = APACHE / "ports.conf"
 STATUS = APACHE / "mods-available/status.conf"
-# The page that 1.0.0 installed. Nobody edited it, so say how to replace it.
+# The page and vhost that 1.0.0 installed. If nobody edited them, say how to replace them.
 OLD_PAGE = "<!doctype html><title>Site pending</title><p>Site pending</p>\n"
+OLD_VHOST = """<VirtualHost *:{port}>
+    ServerName parking.invalid
+    DocumentRoot {root}
+    <Directory {root}>
+        Options None
+        AllowOverride None
+        Require all granted
+    </Directory>
+    Header always set X-Site-Hosting-Parking "1"
+    Header always set Cache-Control "no-store"
+    Header always set X-Robots-Tag "noindex, nofollow"
+</VirtualHost>
+"""
 KEPT = 3  # exit code: nothing to do except files the operator changed, which stay
 
 
@@ -96,8 +109,8 @@ def install(options):
         if custom_vhost and path.parent == PAGE.parent and path.name not in selected:
             if path == PAGE and options.page:
                 print(f"Ignoring --page: {PARK} is kept. Use --reinstall {PAGE.name} to write {PAGE} anyway.")
-            elif path == PAGE:
-                hint_old_page()
+            elif path == PAGE and PARK.read_text("utf-8") == OLD_VHOST.format(port=options.port, root=PAGE.parent):
+                hint_old_page()  # not for an operator's own vhost, which the hint would replace
             continue
         if path.is_symlink():
             raise ValueError(f"refusing to replace symlink {path}")

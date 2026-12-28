@@ -192,8 +192,17 @@ class Status(unittest.TestCase):
         apache.PAGE.write_bytes(apache.OLD_PAGE.encode())
         self.assertEqual(self.status(), 0)
         self.assertIn(hint, self.log.getvalue())
-        apache.PARK.write_text("vhost of 1.0.0")
+        old = apache.OLD_VHOST.format(port=880, root=apache.PAGE.parent)
         with patch.object(apache, "check_parking_header"):
+            # An operator's own vhost next to the old page: the hint would replace it.
+            for custom in ("operator vhost", old + "# mine\n"):
+                apache.PARK.write_text(custom)
+                self.assertEqual(self.status(), apache.KEPT)
+                self.assertNotIn("release 1.0.0", self.log.getvalue())
+                self.assertEqual(self.install(), apache.KEPT)
+                self.assertNotIn("release 1.0.0", self.log.getvalue())
+                self.assertEqual(apache.PARK.read_text(), custom)
+            apache.PARK.write_text(old)
             self.assertEqual(self.status(), apache.KEPT)
         self.assertIn(hint, self.log.getvalue())
         self.assertEqual(self.install(reinstall=["000-parking.conf", "index.html"]), 0)
