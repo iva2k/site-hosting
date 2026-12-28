@@ -88,14 +88,17 @@ def settings(port, page):
     }
 
 
-def check_parking_header(port):
+def check_parking(port):
+    name = "unassigned.invalid"
     try:
-        status, headers, _ = probe(port, "unassigned.invalid", "/")
+        status, headers, _ = probe(port, name, "/")
     except (OSError, http.client.HTTPException) as error:
         print(f"Warning: cannot check the parking response on port {port}: {error}")
         return
-    if "X-Site-Hosting-Parking" not in headers:
-        print(f"Warning: HTTP {status} without X-Site-Hosting-Parking on port {port}. Check the first vhost.")
+    # Apache sends the parking header with its errors too, so compare the whole answer.
+    got, want = answer(status, headers), expected(None, name)
+    if got != want:
+        print(f"Warning: an unknown name gets {got} on port {port}, expected {want}. Check the first vhost.")
 
 
 def replacing(options, *paths):
@@ -160,7 +163,7 @@ def install(options):
         print("Enable", PARK)
     if options.action == "status":
         if custom_vhost:
-            check_parking_header(options.port)
+            check_parking(options.port)
         return 1 if link or changed else KEPT * skipped
     if not hasattr(os, "geteuid") or os.geteuid() != 0:
         raise ValueError("run sudo site-hosting apache install")

@@ -60,7 +60,7 @@ sleep 1
 code=0
 bin/site-hosting apache status >/tmp/plan || code=$?
 [[ $code == 3 ]]
-grep -F 'Warning: HTTP 200 without X-Site-Hosting-Parking' /tmp/plan
+grep -F 'Warning: an unknown name gets HTTP 200 on port 880, expected HTTP 200 (parked)' /tmp/plan
 echo '# locally changed' >>"$status"
 code=0
 bin/site-hosting apache install --reinstall status.conf >/tmp/plan || code=$?
@@ -146,6 +146,16 @@ bin/site-hosting apache test --config "$parked"
 bin/site-hosting apache install --reinstall 000-parking.conf
 sleep 1
 bin/site-hosting apache status
+
+# An edited vhost whose page is gone sends the parking header with a 403.
+PYTHONPATH=src python3 -c 'from site_hosting.apache import *; PARK.write_text(OLD_VHOST.format(port=880, root=PAGE.parent) + "# mine\n")'
+rm "$root/index.html"
+apache2ctl graceful
+sleep 1
+code=0
+bin/site-hosting apache status >/tmp/plan || code=$?
+[[ $code == 3 ]]
+grep -F 'Warning: an unknown name gets HTTP 403 (parked)' /tmp/plan
 
 # The upgrade that status prints works as it stands, also on another port.
 ports=/etc/apache2/ports.conf

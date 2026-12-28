@@ -136,7 +136,7 @@ The first of three switches: everything before it changes nothing for a real sit
 
 ## Todo
 
-### [Sprint12 2026-1227] [TO_REVIEW 074] Apache: a finished parking page, and tests that fit a real server
+### [Sprint12 2026-1227] [TO_REVIEW 075] Apache: a finished parking page, and tests that fit a real server
 
 The parking page is what a name with a route and no site shows. Decided 2026-12-26 by the user: the package brings a finished page and complete tests of its own, and an operator who has their own parking page, vhost or tests can keep them.
 
@@ -172,6 +172,8 @@ Decided 2026-12-28 by the user, to end the string of fixes: the list of names be
 
 * [x] 074 | P2 | [BUG] Print complete commands in the hints of `apache install` and `status`. #### Found 2026-12-28 in the review of Sprint12. The hints named only `--reinstall` and the files. On a server whose Apache port isn't 880, following the one for the page of 1.0.0 moved the parking vhost to 880, where nothing listens, so unknown names got another vhost. / Print the whole command with `--port`, and with `--page` when it writes that page: without it, the packaged page would be written. RESULT 2026-1228: Printed the command in all three hints, with a unit test. The Docker suite runs the printed upgrade on port 8880 and gets the new page there. Unit tests, Ruff, mypy, ShellCheck of the changed script and the Docker suite passed. | 073
 
+* [x] 075 | P3 | [BUG] Warn in `apache status` when the parking page answers an error. #### Found 2026-12-28 in the review of Sprint12. With a kept vhost, `status` looked only for `X-Site-Hosting-Parking`, which Apache sends with errors too. With an edited vhost of 1.0.0 and no `index.html`, parked names answered 403 without a warning. / Compare the whole answer with the expected one, as `apache test` does. RESULT 2026-1228: Used the shared rule of [#064], with unit tests for 403, 404 and 500. The Docker suite gets the warning for a real 403. Unit tests, Ruff, mypy, ShellCheck of the changed script and the Docker suite passed. | 074
+
 ### [Sprint13] Apache: one tool for the server level, with the client's own parking pages
 
 Decided 2026-12-28 by the user: this package manages Apache's port, status page and parking page alone, so that a client needs no Apache scripts of its own. It brings a default parking page, which a client can replace for all names or for single ones. [#065] and [#066] are follow-ups from the Sprint12 review of 2026-12-28. Nothing here blocks Sprint12.
@@ -200,4 +202,4 @@ Two releases belong to this sprint, each a step of the user's: [#069] publishes 
 
 ### [Bugs]
 
-* [ ] 075 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 076 | P5 | _next_id: duplicate this line for a new task and bump this id |

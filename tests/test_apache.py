@@ -190,12 +190,16 @@ class Status(unittest.TestCase):
         with patch.object(apache, "probe", return_value=(200, {}, b"")) as probe:
             self.assertEqual(self.status(), apache.KEPT)
             probe.assert_called_once_with(880, "unassigned.invalid", "/")
-            self.assertIn("without X-Site-Hosting-Parking", self.log.getvalue())
+            self.assertIn("gets HTTP 200 on port 880, expected HTTP 200 (parked)", self.log.getvalue())
             self.assertNotIn(f"--- {apache.PAGE}", self.log.getvalue())
             self.assertNotIn(f"--- {apache.PAGE.with_name('robots.txt')}", self.log.getvalue())
             probe.return_value = (200, {"X-Site-Hosting-Parking": "1"}, b"")
             self.assertEqual(self.status(), apache.KEPT)
             self.assertNotIn("Warning", self.log.getvalue())
+            for code in (403, 404, 500):  # the header alone isn't enough
+                probe.return_value = (code, {"X-Site-Hosting-Parking": "1"}, b"")
+                self.assertEqual(self.status(), apache.KEPT)
+                self.assertIn(f"Warning: an unknown name gets HTTP {code} (parked)", self.log.getvalue())
             probe.side_effect = ConnectionRefusedError()
             self.assertEqual(self.status(), apache.KEPT)
             self.assertIn("cannot check", self.log.getvalue())
@@ -261,7 +265,7 @@ class Status(unittest.TestCase):
         self.assertEqual(self.status(), 0)
         self.assertIn(hint, self.log.getvalue())
         old = apache.OLD_VHOST.format(port=880, root=apache.PAGE.parent)
-        with patch.object(apache, "check_parking_header"):
+        with patch.object(apache, "check_parking"):
             # An operator's own vhost next to the old page: the hint would replace it.
             for custom in ("operator vhost", old + "# mine\n"):
                 apache.PARK.write_text(custom)
@@ -285,7 +289,7 @@ class Status(unittest.TestCase):
         apache.PARK.write_text(apache.OLD_VHOST.format(port=8880, root=apache.PAGE.parent))
         apache.PAGE.write_bytes(apache.OLD_PAGE.encode())
         apache.STATUS.write_text("changed")
-        with patch.object(apache, "check_parking_header"):
+        with patch.object(apache, "check_parking"):
             self.assertEqual(self.status(port=8880), apache.KEPT)
             lines = self.log.getvalue().splitlines()
             for files in ("status.conf", "000-parking.conf", "000-parking.conf index.html"):
@@ -307,7 +311,7 @@ class Status(unittest.TestCase):
         packaged = apache.PAGE.read_text()
         custom = self.root / "custom.html"
         custom.write_text("custom")
-        with patch.object(apache, "check_parking_header"):
+        with patch.object(apache, "check_parking"):
             for page, text in ((None, packaged), (custom, "custom")):
                 apache.PARK.write_text(old)
                 apache.PAGE.unlink()
