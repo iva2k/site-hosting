@@ -43,9 +43,14 @@ class ApacheTest(unittest.TestCase):
         expected = {"parking.invalid": None, "www.example.test": "", "example.test": ""}
         self.assertEqual(apache.vhosts(other + self.listing, 880), expected)
         self.assertEqual(apache.vhosts(self.listing + other, 880), expected)
-        # The exact address hides the vhosts of *.
+        # The exact address hides the vhosts of *, so the test fails for them.
         exact = "127.0.0.1:880 local.test (/etc/apache2/local.conf:1)\n"
-        self.assertEqual(apache.vhosts(exact + self.listing, 880), {"local.test": None})
+        hidden = {"local.test": None, "parking.invalid": "", "www.example.test": "", "example.test": ""}
+        self.assertEqual(apache.vhosts(exact + self.listing, 880), hidden)
+        self.assertEqual(apache.vhosts(self.listing + exact, 880), hidden)
+        # A name that the exact address has too is not hidden.
+        both = exact.replace("local.test", "parking.invalid")
+        self.assertEqual(apache.vhosts(both + self.listing, 880), expected)
         with self.assertRaises(ValueError):
             apache.vhosts(other, 880)
 
@@ -58,7 +63,9 @@ class ApacheTest(unittest.TestCase):
             self.assertEqual(apache.vhosts(listing, 880), {"parking.invalid": None, "site.test": ""})
         self.assertEqual(apache.vhosts(site + park + park.replace("*:880", "*:*"), 880)["parking.invalid"], None)
         local = "127.0.0.1:* local.test (/etc/apache2/local.conf:1)\n"
-        self.assertEqual(apache.vhosts(park + local, 880), {"local.test": None})
+        self.assertEqual(
+            apache.vhosts(site + park + local, 880), {"local.test": None, "parking.invalid": "", "site.test": ""}
+        )
         named = """*:* is a NameVirtualHost
          default server parking.invalid (/etc/apache2/parking.conf:1)
          port * namevhost parking.invalid (/etc/apache2/parking.conf:1)
@@ -74,6 +81,46 @@ class ApacheTest(unittest.TestCase):
             connection.return_value.request.assert_called_once_with(
                 "GET", "/", headers={"Host": "example.test", "X-Forwarded-Proto": "https"}
             )
+
+    def test_redirect_loop(self):
+        for location in (
+            "https://www.example.test/",
+            "https://WWW.example.test",
+            "https://www.example.test:443/",
+            "/",
+        ):
+            self.assertTrue(apache.loops("www.example.test", location), location)
+        for location in (
+            "https://example.test/",
+            "http://www.example.test/",
+            "https://www.example.test/en/",
+            "/en/",
+        ):
+            self.assertFalse(apache.loops("www.example.test", location), location)
+
+        def probe(port, name, url):
+            if name.endswith("example.test"):
+                return 301, {"Location": "https://www.example.test/"}, b""
+            return 200, {"X-Site-Hosting-Parking": "1"}, b""
+
+        with (
+            patch.object(apache, "load", side_effect=FileNotFoundError),
+            patch.object(apache.subprocess, "run"),
+            patch.object(apache.subprocess, "check_output", return_value=self.listing),
+            patch.object(apache.socket, "create_connection"),
+            patch.object(apache, "probe", probe),
+            contextlib.redirect_stdout(io.StringIO()) as log,
+        ):
+            self.assertEqual(apache.test(argparse.Namespace(config=None, port=880)), 1)
+        self.assertEqual(
+            log.getvalue().splitlines(),
+            [
+                "unassigned.invalid ok",
+                "parking.invalid ok",
+                "www.example.test FAILED / HTTP 301 redirects to itself",
+                "example.test ok",
+            ],
+        )
 
     def test_results(self):
         options = argparse.Namespace(config="tests/sites.yaml", port=880)

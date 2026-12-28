@@ -136,7 +136,7 @@ The first of three switches: everything before it changes nothing for a real sit
 
 ## Todo
 
-### [Sprint12 2026-1227] [TO_REVIEW 057] Apache: a finished parking page, and tests that fit a real server
+### [Sprint12 2026-1227] [TO_REVIEW 058] Apache: a finished parking page, and tests that fit a real server
 
 The parking page is what a name with a route and no site shows. Decided 2026-12-26 by the user: the package brings a finished page and complete tests of its own, and an operator who has their own parking page, vhost or tests can keep them.
 
@@ -152,6 +152,8 @@ The parking page is what a name with a route and no site shows. Decided 2026-12-
 
 * [x] 057 | P3 | [BUG] Test vhosts declared for every port in `apache test`. #### Found 2026-12-27 in the third review of Sprint12. Without an inventory, `vhosts()` in `src/site_hosting/apache.py` dropped the `*:*` blocks of `apache2ctl -S`, which is how a `<VirtualHost *>` is listed. With only such vhosts the test stopped with "listed no vhosts"; next to a parking vhost on `*:880` it left the site out and exited 0. / Follow Apache's order, tried on Apache 2.4: the exact address before `*`, then the exact port before `*`, never merged. Test the names hidden behind the exact port too: they get the wrong vhost, usually parking. RESULT 2026-1227: Followed that order and tested the hidden names. Unit tests cover the combinations. The Docker suite puts a `<VirtualHost *>` next to parking on a real Apache and gets `FAILED / HTTP 200 (parked)` with exit code 1. Unit tests, Ruff, mypy, ShellCheck of the changed script and the Docker suite passed. | 056
 
+* [x] 058 | P3 | [BUG] Test sites hidden by an exact address, and redirect loops, in `apache test`. #### Found 2026-12-27 in the fourth review of Sprint12. Both happen without an inventory, and the test exited 0. / With a vhost on `127.0.0.1:880`, Apache never uses those on `*`, but `vhosts()` in `src/site_hosting/apache.py` left their names out. [#057] fixed this for ports only. Test every hidden name. / A site that redirects `https://<name>/` to itself never loads, but any 3xx passed. Fail it, and keep accepting other redirects. RESULT 2026-1227: Fixed both, with unit tests. On a real Apache the Docker suite gets `FAILED / HTTP 200 (parked)` for a site hidden by an exact address and `FAILED / HTTP 301 redirects to itself` for a loop, each with exit code 1. Unit tests, Ruff, mypy, ShellCheck of the changed script and the Docker suite passed. | 057
+
 ### [Bugs]
 
-* [ ] 058 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 059 | P5 | _next_id: duplicate this line for a new task and bump this id |

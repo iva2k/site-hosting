@@ -10,6 +10,7 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+from urllib.parse import urljoin
 
 from . import resource
 from .checks import APACHE
@@ -218,15 +219,13 @@ def vhosts(output, port):
             parking = not hosts
         name = match[3] if header else match[1]
         hosts[name.lower()] = None if parking else ""  # no canonical name known
-    # Apache uses the vhosts of the exact address, and those of * only without any. The same goes for the port.
-    for address in ("127.0.0.1", "*"):
-        exact = blocks.get((address, str(port)), {})
-        every = blocks.get((address, "*"), {})
-        if exact:
-            # Names only on port * get the wrong vhost here: test them, to show it.
-            return {**dict.fromkeys(every, ""), **exact}
-        if every:
-            return every
+    # Apache prefers the exact address to *, then the exact port to *, and uses only the first match.
+    order = (("127.0.0.1", str(port)), ("127.0.0.1", "*"), ("*", str(port)), ("*", "*"))
+    found = [blocks[key] for key in order if blocks.get(key)]
+    if found:
+        # Names in the other blocks get the wrong vhost here: test them, to show it.
+        hidden = {name: "" for block in found[1:] for name in block if name not in found[0]}
+        return {**found[0], **hidden}
     raise ValueError(f"apache2ctl -S listed no vhosts for 127.0.0.1:{port}")
 
 
@@ -260,6 +259,12 @@ def probe(port, name, url):
         conn.close()
 
 
+def loops(name, location):
+    """Tell whether a redirect leads back to https://<name>/, the page that was asked for."""
+    page = f"https://{name}/"
+    return urljoin(page, location).lower() in (page, page[:-1], f"https://{name}:443/", f"https://{name}:443")
+
+
 def test(options):
     subprocess.run(["apache2ctl", "configtest"], check=True)
     output = subprocess.check_output(["apache2ctl", "-S"], text=True, stderr=subprocess.STDOUT)
@@ -288,7 +293,10 @@ def test(options):
                 ok = not parked and status == 200
             else:
                 ok = not parked and status == 301 and headers.get("Location") == f"https://{canonical}/"
-            if not ok:
+            location = headers.get("Location")
+            if 300 <= status < 400 and location and loops(name, location):
+                problems.append(f"/ HTTP {status} redirects to itself")
+            elif not ok:
                 problems.append(f"/ HTTP {status}" + (" (parked)" if parked else ""))
         print(name, "FAILED " + ", ".join(problems) if problems else "ok")
         failed |= bool(problems)

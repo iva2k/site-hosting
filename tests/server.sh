@@ -85,6 +85,35 @@ rm "$any"
 apache2ctl graceful
 sleep 1
 
+# A vhost on the exact address hides those on every address, and the test says so.
+exact=/etc/apache2/sites-enabled/exact-address.conf
+sed -e 's/\*:880/127.0.0.1:880/' -e 's/parking\.invalid/exact.test/' "$parking" >"$exact"
+printf '<VirtualHost *:880>\n    ServerName hidden.test\n</VirtualHost>\n' >>"$exact"
+apache2ctl configtest
+apache2ctl graceful
+sleep 1
+code=0
+bin/site-hosting apache test >/tmp/apache-test || code=$?
+test "$code" = 1
+grep -Fx 'exact.test ok' /tmp/apache-test
+grep -Fx 'hidden.test FAILED / HTTP 200 (parked)' /tmp/apache-test
+rm "$exact"
+
+# A site that redirects to its own address never loads.
+loop=/etc/apache2/sites-enabled/loop.conf
+printf '<VirtualHost *:880>\n    ServerName loop.test\n    Redirect permanent / https://loop.test/\n</VirtualHost>\n' >"$loop"
+apache2ctl configtest
+apache2ctl graceful
+sleep 1
+code=0
+bin/site-hosting apache test >/tmp/apache-test || code=$?
+test "$code" = 1
+grep -Fx 'loop.test FAILED / HTTP 301 redirects to itself' /tmp/apache-test
+grep -Fx 'parking.invalid ok' /tmp/apache-test
+rm "$loop"
+apache2ctl graceful
+sleep 1
+
 # Keeping an unconverted ports.conf keeps the default vhost.
 ports=/etc/apache2/ports.conf
 default=/etc/apache2/sites-enabled/000-default.conf
