@@ -157,7 +157,7 @@ inspect_repo() {
     "$DIR/bin/site-hosting" apache status --port "${LISTEN##*:}" >/dev/null || rc=$?
     case $rc in
       0) ;;
-      3) echo "warn: changed Apache settings stay as they are: review them with site-hosting apache status" ;;
+      3) echo "warn: changed Apache settings stay as they are: review them with $DIR/bin/site-hosting apache status --port ${LISTEN##*:}" ;;
       *) echo "plan: install missing Apache settings" ;;
     esac
   fi

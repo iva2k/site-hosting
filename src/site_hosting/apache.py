@@ -54,13 +54,18 @@ def stock(path):
     return f"{path} {hashlib.md5(path.read_bytes()).hexdigest()}" in (line.strip() for line in listed.splitlines())
 
 
+def listens(port, ports):
+    """Every Listen on this port, in the text of ports.conf and in the enabled files."""
+    enabled = [*APACHE.glob("conf-enabled/*.conf"), *APACHE.glob("sites-enabled/*")]
+    texts = [ports, *(path.read_text("utf-8", "replace") for path in enabled if path.is_file())]
+    return re.findall(rf"(?im)^\s*Listen\s+((?:\S+:)?{port})(?:\s|$)", "\n".join(texts))
+
+
 def settings(port, page):
     ports = PORTS.read_text()
     ports = re.sub(r"(?im)^(\s*Listen\s+(?:\S+:)?80(?:\s+http)?[ \t]*)$", r"# \1", ports)
     # A second Listen on the same port fails, so look in every file that may hold one.
-    enabled = [*APACHE.glob("conf-enabled/*.conf"), *APACHE.glob("sites-enabled/*")]
-    texts = [ports, *(path.read_text("utf-8", "replace") for path in enabled if path.is_file())]
-    found = re.findall(rf"(?im)^\s*Listen\s+((?:\S+:)?{port})(?:\s|$)", "\n".join(texts))
+    found = listens(port, ports)
     if not found:
         ports += f"\nListen 127.0.0.1:{port}\n"
     elif f"127.0.0.1:{port}" not in found:
@@ -103,9 +108,23 @@ def check_parking(port):
 
 def replacing(options, *paths):
     """The complete command that replaces these files. Without --port it would move them to 880."""
+    # A named --reinstall keeps ports.conf, so name it when the vhost needs a new Listen.
+    if PARK in paths and not listens(options.port, PORTS.read_text()):
+        paths = (PORTS, *paths)
     page = ["--page", str(options.page)] if options.page and PAGE in paths else []
     args = ["--port", str(options.port), *page, "--reinstall", *(path.name for path in paths)]
     return "sudo site-hosting apache install " + shlex.join(args)
+
+
+def warn_other_port(options, vhost):
+    """Say so when the kept vhost is on another port in use: --port may be missing or wrong."""
+    found = re.search(r"(?im)^\s*<VirtualHost\s[^>]*:(\d+)\s*>", vhost)
+    ports = PORTS.read_text()
+    if found and not listens(options.port, ports) and listens(found[1], ports):
+        print(
+            f"Warning: {PARK} is for port {found[1]}, and Apache has no Listen for port {options.port}. "
+            f"If the edge uses port {found[1]}, add --port {found[1]} instead of replacing files"
+        )
 
 
 def hint_old_page(options):
@@ -156,6 +175,7 @@ def install(options):
             skipped = True
             if path == PARK:
                 custom_vhost = True
+                warn_other_port(options, old)
     link = LINK.resolve() != PARK
     if link and (LINK.exists() or LINK.is_symlink()):
         raise ValueError("unexpected parking link: " + str(LINK))

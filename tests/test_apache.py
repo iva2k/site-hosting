@@ -306,6 +306,30 @@ class Status(unittest.TestCase):
         self.assertEqual(self.status(port=8880, page=page), apache.KEPT)
         self.assertIn(f"review: {write}\n", self.log.getvalue())
 
+    def test_hint_for_another_port(self):
+        for path, text in apache.settings(8880, None).items():
+            path.write_bytes(text.encode())
+        apache.PORTS.write_text("Listen 127.0.0.1:8880\n")
+        with patch.object(apache, "check_parking"):
+            self.assertEqual(self.status(port=8880), 0)
+            self.assertNotIn("Warning", self.log.getvalue())
+            self.assertEqual(self.status(), 1)
+        # Replacing the vhost alone would leave it on a port without a listener.
+        files = ["ports.conf", "000-parking.conf"]
+        command = "sudo site-hosting apache install --port 880 --reinstall " + " ".join(files)
+        self.assertIn(f"review: {command}\n", self.log.getvalue())
+        self.assertIn("is for port 8880, and Apache has no Listen for port 880", self.log.getvalue())
+        self.assertIn("add --port 8880", self.log.getvalue())
+        self.assertEqual(self.install(reinstall=files), 0)
+        self.assertIn("Listen 127.0.0.1:880\n", apache.PORTS.read_text())
+        self.assertIn("<VirtualHost *:880>", apache.PARK.read_text())
+        # With a listener, only the vhost is named.
+        apache.PARK.write_text("operator vhost")
+        with patch.object(apache, "check_parking"):
+            self.assertEqual(self.status(), apache.KEPT)
+        self.assertIn("--port 880 --reinstall 000-parking.conf\n", self.log.getvalue())
+        self.assertNotIn("Warning", self.log.getvalue())
+
     def test_missing_page_of_old_vhost(self):
         old = apache.OLD_VHOST.format(port=880, root=apache.PAGE.parent)
         packaged = apache.PAGE.read_text()

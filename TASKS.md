@@ -136,7 +136,7 @@ The first of three switches: everything before it changes nothing for a real sit
 
 ## Todo
 
-### [Sprint12 2026-1227] [TO_REVIEW 075] Apache: a finished parking page, and tests that fit a real server
+### [Sprint12 2026-1227] [TO_REVIEW 076] Apache: a finished parking page, and tests that fit a real server
 
 The parking page is what a name with a route and no site shows. Decided 2026-12-26 by the user: the package brings a finished page and complete tests of its own, and an operator who has their own parking page, vhost or tests can keep them.
 
@@ -174,6 +174,8 @@ Decided 2026-12-28 by the user, to end the string of fixes: the list of names be
 
 * [x] 075 | P3 | [BUG] Warn in `apache status` when the parking page answers an error. #### Found 2026-12-28 in the review of Sprint12. With a kept vhost, `status` looked only for `X-Site-Hosting-Parking`, which Apache sends with errors too. With an edited vhost of 1.0.0 and no `index.html`, parked names answered 403 without a warning. / Compare the whole answer with the expected one, as `apache test` does. RESULT 2026-1228: Used the shared rule of [#064], with unit tests for 403, 404 and 500. The Docker suite gets the warning for a real 403. Unit tests, Ruff, mypy, ShellCheck of the changed script and the Docker suite passed. | 074
 
+* [x] 076 | P2 | [BUG] Name the right port and files in the Apache hints. #### Found 2026-12-28 in the review of Sprint12. / On a server whose Apache port is 8880, `apache status` without `--port` printed `--port 880 --reinstall 000-parking.conf`. That command moved the parking vhost to 880 but kept `ports.conf`, so nothing listened there and unknown names on 8880 got another vhost. Name `ports.conf` too when the port has no `Listen`, and say which port the kept vhost is for. / The edge's inspect step suggested `apache status` without the port of the edge config. Print the same command as `apply()`. RESULT 2026-1228: Fixed both. A unit test covers the hint with and without a listener. The Docker suite runs the printed command, and checks both edge messages on port 8880; its `systemctl` stand-in now accepts `restart`. Unit tests, Ruff, mypy, ShellCheck of the changed scripts and the Docker suite passed. | 075
+
 ### [Sprint13] Apache: one tool for the server level, with the client's own parking pages
 
 Decided 2026-12-28 by the user: this package manages Apache's port, status page and parking page alone, so that a client needs no Apache scripts of its own. It brings a default parking page, which a client can replace for all names or for single ones. [#065] and [#066] are follow-ups from the Sprint12 review of 2026-12-28. Nothing here blocks Sprint12.
@@ -202,4 +204,4 @@ Two releases belong to this sprint, each a step of the user's: [#069] publishes 
 
 ### [Bugs]
 
-* [ ] 076 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 077 | P5 | _next_id: duplicate this line for a new task and bump this id |

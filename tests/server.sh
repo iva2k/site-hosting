@@ -172,8 +172,19 @@ bin/site-hosting "${hint[@]}"
 sleep 1
 bin/site-hosting apache status --port 8880
 bin/site-hosting apache test --port 8880 --config "$parked"
+
+# Without --port, status names the port in use, and its command moves the listener with the vhost.
+code=0
+bin/site-hosting apache status >/tmp/plan || code=$?
+[[ $code == 1 ]]
+grep -F 'is for port 8880, and Apache has no Listen for port 880' /tmp/plan
+move=$(sed -n 's/^.*000-parking.conf. To replace it after a review: sudo site-hosting //p' /tmp/plan)
+read -ra move <<<"$move"
+bin/site-hosting "${move[@]}"
+sleep 1
+bin/site-hosting apache test --config "$parked"
 mv "$ports.880" "$ports"
-bin/site-hosting apache install --reinstall 000-parking.conf
+bin/site-hosting apache install --restart
 sleep 1
 bin/site-hosting apache status
 
