@@ -45,6 +45,12 @@ A merge releases nothing: `v1` and the package on PyPI move only with a manual r
 - Commit, push, open a pull request and merge only when the user asks. Never commit on `main`.
 - Work is tracked in `TASKS.md`, `DONE_TASKS.md` and `CHANGELOG.md` at the repo root, in the format and with the rules
   of [examples/AGENTS.md](examples/AGENTS.md), "Backlog: TASKS.md and CHANGELOG.md".
+- **A review ends.** A finding reopens a finished sprint only if the sprint's own change is incomplete, broke something that worked, or
+  if it causes an outage, a loss of data or a security hole. File anything else under `[Bugs]` or in a later sprint, and
+  say which it is. A case that a task's promise doesn't cover is a new feature.
+- **Two fixes with the same cause are a design fault.** Before a third, stop and ask which fact the code guesses, who
+  knows it, and how it gets to the code: from the caller, or from a record that the command wrote itself. Propose that
+  to the user instead of the next patch.
 - **Human steps** are tasks of their own, tagged `[HUMAN]`, never a sentence inside another task; the tasks that need
   the step name it in `blocked_by`. When the commands are known, the details give each as one short line:
   - `CMD:` what the user runs, joined with `&&` (or `;`), so that exit code 0 means it worked.
