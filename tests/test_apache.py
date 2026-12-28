@@ -33,6 +33,22 @@ class ApacheTest(unittest.TestCase):
                 apache.test_hosts(options, self.listing)
         self.assertEqual(apache.vhosts(self.listing, 8080), {"other.test": None, "another.test": None})
 
+    def test_other_addresses(self):
+        other = """10.0.0.5:880 is a NameVirtualHost
+         default server internal.test (/etc/apache2/internal.conf:1)
+         port 880 namevhost internal.test (/etc/apache2/internal.conf:1)
+                 alias inside.test
+[::1]:880 six.test (/etc/apache2/six.conf:1)
+"""
+        expected = {"parking.invalid": None, "www.example.test": "", "example.test": ""}
+        self.assertEqual(apache.vhosts(other + self.listing, 880), expected)
+        self.assertEqual(apache.vhosts(self.listing + other, 880), expected)
+        # The exact address hides the vhosts of *.
+        exact = "127.0.0.1:880 local.test (/etc/apache2/local.conf:1)\n"
+        self.assertEqual(apache.vhosts(exact + self.listing, 880), {"local.test": None})
+        with self.assertRaises(ValueError):
+            apache.vhosts(other, 880)
+
     def test_forwarded_https(self):
         with patch.object(apache.http.client, "HTTPConnection") as connection:
             apache.probe(880, "example.test", "/")
@@ -135,6 +151,55 @@ class Status(unittest.TestCase):
             self.assertEqual(self.status(reinstall=["ports.conf", "000-parking.conf"], action="install"), 0)
             self.assertTrue(apache.PAGE.exists())
             self.assertEqual(self.status(), 0)
+
+    def install(self, **options):
+        with (
+            patch.object(apache.os, "geteuid", return_value=0, create=True),
+            patch.object(apache.subprocess, "run"),
+        ):
+            return self.status(action="install", **options)
+
+    def test_named_page_with_operator_vhost(self):
+        apache.PARK.write_text("operator vhost")
+        apache.PAGE.write_text("old")
+        page = self.root / "new.html"
+        page.write_text("new")
+        self.assertEqual(self.install(page=page), apache.KEPT)
+        self.assertIn("Ignoring --page", self.log.getvalue())
+        self.assertEqual(apache.PAGE.read_text(), "old")
+        self.assertEqual(self.install(page=page, reinstall=["index.html"]), apache.KEPT)
+        self.assertNotIn("Ignoring --page", self.log.getvalue())
+        self.assertEqual(apache.PAGE.read_text(), "new")
+        self.assertEqual(apache.PARK.read_text(), "operator vhost")
+
+    def test_default_vhost_follows_ports(self):
+        default = self.root / "sites-enabled/000-default.conf"
+        target = self.root / "sites-available/000-default.conf"
+        target.write_text("<VirtualHost *:80>\n</VirtualHost>\n")
+        try:
+            default.symlink_to(target)
+        except OSError:
+            self.skipTest("cannot make symlinks here")
+        apache.PORTS.write_text("Listen 80\n")
+        apache.STATUS.write_text("changed")
+        self.assertEqual(self.install(reinstall=["status.conf"]), apache.KEPT)
+        self.assertTrue(default.is_symlink())
+        self.assertEqual(self.install(), 0)
+        self.assertFalse(default.is_symlink())
+
+    def test_old_page_hint(self):
+        hint = "--reinstall 000-parking.conf index.html"
+        apache.PAGE.write_bytes(apache.OLD_PAGE.encode())
+        self.assertEqual(self.status(), 0)
+        self.assertIn(hint, self.log.getvalue())
+        apache.PARK.write_text("vhost of 1.0.0")
+        with patch.object(apache, "check_parking_header"):
+            self.assertEqual(self.status(), apache.KEPT)
+        self.assertIn(hint, self.log.getvalue())
+        self.assertEqual(self.install(reinstall=["000-parking.conf", "index.html"]), 0)
+        self.assertNotIn(hint, self.log.getvalue())
+        self.assertEqual(self.status(), 0)
+        self.assertNotIn(hint, self.log.getvalue())
 
     def test_replace_page_only_by_name(self):
         apache.PAGE.write_text("mine")

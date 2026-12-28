@@ -60,6 +60,32 @@ bin/site-hosting apache install --reinstall 000-parking.conf
 sleep 1
 bin/site-hosting apache status
 bin/site-hosting apache test
+
+# A vhost on another address of the port is not the parking vhost.
+other=/etc/apache2/sites-enabled/other-address.conf
+printf '<VirtualHost 127.0.0.2:880>\n    ServerName internal.test\n</VirtualHost>\n' >"$other"
+apache2ctl configtest
+apache2ctl -S 2>&1 | grep -F '127.0.0.2:880'
+bin/site-hosting apache test >/tmp/apache-test
+grep -Fx 'parking.invalid ok' /tmp/apache-test
+if grep -F 'internal.test' /tmp/apache-test; then exit 1; fi
+rm "$other"
+
+# Keeping an unconverted ports.conf keeps the default vhost.
+ports=/etc/apache2/ports.conf
+default=/etc/apache2/sites-enabled/000-default.conf
+cp "$ports" /tmp/ports.conf
+echo 'Listen 80' >"$ports"
+ln -s ../sites-available/000-default.conf "$default"
+echo '# locally changed' >>"$status"
+code=0
+bin/site-hosting apache install --reinstall status.conf >/tmp/plan || code=$?
+[[ $code == 3 && -L $default ]]
+cp /tmp/ports.conf "$ports"
+bin/site-hosting apache install
+[[ ! -e $default ]]
+sleep 1
+bin/site-hosting apache status
 scripts/site-apply-conf.sh --shared --yes
 # A disposable SSH account for the workstation path, separate from deploy keys.
 useradd -m -s /bin/bash testoperator

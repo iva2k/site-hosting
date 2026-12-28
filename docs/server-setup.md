@@ -25,18 +25,20 @@ site-hosting apache status --reinstall ports.conf status.conf
 sudo site-hosting apache install --reinstall ports.conf status.conf
 ```
 
-Missing settings still get installed. Each replacement leaves a backup next to the original.
+Missing settings still get installed. The default :80 vhost stays while a `ports.conf` that needs
+changes is kept. Each replacement leaves a backup next to the original.
 Bare `--reinstall` replaces all changed settings, including a custom vhost. It keeps an existing
 page unless you supply `--page FILE`. To upgrade the old “Site pending” page and vhost together,
 review and install with `--reinstall 000-parking.conf index.html`.
 
 The packaged parking vhost serves the reserved name on every path except `/robots.txt`, which
 disallows crawling. Its `parking.log` records the time and Host header only. To use your own HTML,
-pass `--page FILE` at installation. To change an existing page, add `--reinstall index.html`.
+pass `--page FILE` at installation. The page answers every path, so put its styles, scripts and
+images inside the file: a separate `logo.png` or `style.css` next to it is not served. To change an existing page, add `--reinstall index.html`.
 Later runs keep that page.
 
 You can keep your own `sites-available/000-parking.conf` and document root. While that vhost is
-kept, the installer skips both `index.html` and `robots.txt`. Load the vhost first on the edge's
+kept, the installer skips `index.html` and `robots.txt` unless you name them in `--reinstall`. Load the vhost first on the edge's
 Apache port (check `apache2ctl -S`) so unknown names reach it. Return HTTP 200 and include
 `Header always set X-Site-Hosting-Parking "1"`. Both `check` and `apache test` use this header
 to identify parking. `status` warns if the running fallback vhost omits it.

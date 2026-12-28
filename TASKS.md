@@ -136,7 +136,7 @@ The first of three switches: everything before it changes nothing for a real sit
 
 ## Todo
 
-### [Sprint12 2026-1227] [TO_REVIEW 049] Apache: a finished parking page, and tests that fit a real server
+### [Sprint12 2026-1227] [TO_REVIEW 055] Apache: a finished parking page, and tests that fit a real server
 
 The parking page is what a name with a route and no site shows. Decided 2026-12-26 by the user: the package brings a finished page and complete tests of its own, and an operator who has their own parking page, vhost or tests can keep them.
 
@@ -146,6 +146,8 @@ The parking page is what a name with a route and no site shows. Decided 2026-12-
 
 * [x] 049 | P3 | [FEATURE] Let an operator keep a parking vhost of their own. #### Without `--reinstall`, `install()` keeps a changed `000-parking.conf`, but `status` still reports the package's page as missing, so the edge's deploy plans "install missing Apache settings" for a page that no vhost uses. Leave the page out when the vhost is the operator's. / `--reinstall` replaces every changed file at once. Let it take the files to replace, so that a new `ports.conf` or `status.conf` doesn't cost the operator their vhost. / Say in `docs/server-setup.md` what such a vhost needs: to load first, and to send `X-Site-Hosting-Parking`, by which `check` and `apache test` know it. Let `status` warn when it doesn't send it. / Check: tests with a changed vhost: `status` plans nothing, `--reinstall` of another file keeps the vhost, and the missing header gets the warning. RESULT 2026-1227: Kept custom vhosts and skipped their page and robots.txt. Status checks the fallback header on loopback. Added named replacements and documented upgrades. The Docker suite verified the missing-header warning, selective replacement with the vhost unchanged and restoration of packaged parking. All 29 offline tests, Ruff, mypy, ShellCheck and the clean wheel smoke test passed. |
 
+* [x] 055 | P3 | [BUG] Fix what the Sprint12 review found in `apache install` and `apache test`. #### Found 2026-12-27 in the review of [#047], [#048] and [#049]. / With a custom vhost, `--page FILE --reinstall index.html` was skipped without a word. Write a file that is named, and say when `--page` is ignored. / `--reinstall status.conf` kept a `ports.conf` with `Listen 80` but disabled the default :80 vhost. Keep that vhost until `ports.conf` is converted. / Without an inventory, `apache test` took a vhost on another address of the port for parking. Read only the vhosts that 127.0.0.1 reaches. / Point out the page of 1.0.0 and how to replace it. / Say in the docs and in `--page` help that a page must be one self-contained file. RESULT 2026-1227: Fixed all five, with unit tests for the four code changes. The Docker suite also covers the vhost on another address and the kept default vhost on a real Apache. Unit tests, Ruff, mypy, ShellCheck of the changed script and the Docker suite passed. | 049
+
 ### [Bugs]
 
-* [ ] 055 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 056 | P5 | _next_id: duplicate this line for a new task and bump this id |

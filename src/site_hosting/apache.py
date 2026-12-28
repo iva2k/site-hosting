@@ -20,6 +20,8 @@ LINK = APACHE / "sites-enabled/000-parking.conf"
 PAGE = Path("/var/www/site-hosting-parking/index.html")
 PORTS = APACHE / "ports.conf"
 STATUS = APACHE / "mods-available/status.conf"
+# The page that 1.0.0 installed. Nobody edited it, so say how to replace it.
+OLD_PAGE = "<!doctype html><title>Site pending</title><p>Site pending</p>\n"
 KEPT = 3  # exit code: nothing to do except files the operator changed, which stay
 
 
@@ -77,6 +79,11 @@ def check_parking_header(port):
         print(f"Warning: HTTP {status} without X-Site-Hosting-Parking on port {port}. Check the first vhost.")
 
 
+def hint_old_page():
+    if PAGE.is_file() and PAGE.read_bytes() == OLD_PAGE.encode():
+        print(f"{PAGE} is the page of release 1.0.0. Use --reinstall {PARK.name} {PAGE.name} for the new one.")
+
+
 def install(options):
     desired = settings(options.port, options.page)
     selected = options.reinstall or ()
@@ -85,8 +92,12 @@ def install(options):
     skipped = False
     custom_vhost = False
     for path, text in desired.items():
-        # Decide the vhost first. A retained vhost owns its entire document root.
-        if custom_vhost and path.parent == PAGE.parent:
+        # Decide the vhost first. A retained vhost owns its entire document root, except for files named.
+        if custom_vhost and path.parent == PAGE.parent and path.name not in selected:
+            if path == PAGE and options.page:
+                print(f"Ignoring --page: {PARK} is kept. Use --reinstall {PAGE.name} to write {PAGE} anyway.")
+            elif path == PAGE:
+                hint_old_page()
             continue
         if path.is_symlink():
             raise ValueError(f"refusing to replace symlink {path}")
@@ -94,6 +105,7 @@ def install(options):
         if old == text:
             continue
         if path == PAGE and old is not None and not options.page and path.name not in selected:
+            hint_old_page()
             continue  # the operator's own parking page
         print(
             "".join(
@@ -127,9 +139,12 @@ def install(options):
     default = APACHE / "sites-enabled/000-default.conf"
     disabled = None
     restarted = False
+    # A kept ports.conf may still listen on 80 only, so its default vhost stays too.
+    converted = PORTS in changed or PORTS.read_text("utf-8") == desired[PORTS]
     try:
         if (
-            default.is_symlink()
+            converted
+            and default.is_symlink()
             and default.resolve() == APACHE / "sites-available/000-default.conf"
             and "<VirtualHost *:80>" in default.read_text()
         ):
@@ -171,28 +186,30 @@ def install(options):
 
 
 def vhosts(output, port):
-    """Read concrete names on this listener. Apache lists the default vhost first."""
-    hosts: dict[str, str | None] = {}
-    active = parking = False
+    """Read the concrete names that 127.0.0.1 reaches on this port. Apache lists the default vhost first."""
+    blocks: dict[str, dict[str, str | None]] = {}
+    hosts: dict[str, str | None] | None = None
+    parking = False
     for line in output.splitlines():
-        match = re.match(r"\s*(?:\*|127\.0\.0\.1):(\d+)\s+(\S+)", line) or re.match(
-            r"\s*port (\d+) namevhost (\S+)", line
-        )
+        header = re.match(r"\s*(\S+):(\d+|\*)\s+(\S+)", line)
+        named = re.match(r"\s*port (?:\d+|\*) namevhost (\S+)", line)
         alias = re.match(r"\s*alias (\S+)", line)
-        if match:
-            active = int(match[1]) == port
-            if not active or match[2] == "is":  # *:880 is a NameVirtualHost
+        if header:
+            hosts = blocks.setdefault(header[1], {}) if header[2] == str(port) else None
+            if header[3] == "is":  # *:880 is a NameVirtualHost
                 continue
-            parking = not hosts
-            name = match[2]
-        elif active and alias:
-            name = alias[1]
-        else:
+        match = header or named or alias
+        if hosts is None or not match:
             continue
+        if not alias:
+            parking = not hosts
+        name = match[3] if header else match[1]
         hosts[name.lower()] = None if parking else ""  # no canonical name known
-    if not hosts:
-        raise ValueError(f"apache2ctl -S listed no vhosts on port {port}")
-    return hosts
+    # Apache uses the vhosts of the exact address, and those of * only without any.
+    found = blocks.get("127.0.0.1") or blocks.get("*")
+    if not found:
+        raise ValueError(f"apache2ctl -S listed no vhosts for 127.0.0.1:{port}")
+    return found
 
 
 def test_hosts(options, output):

@@ -75,7 +75,7 @@ def run() -> int:
         action.add_argument(
             "--config", help=f"inventory file or - for stdin (default: {DEFAULT}, then apache2ctl -S)"
         )
-        action.add_argument("--page", type=Path, help="custom parking page")
+        action.add_argument("--page", type=Path, help="custom parking page, one self-contained HTML file")
         action.add_argument(
             "--reinstall",
             nargs="*",
