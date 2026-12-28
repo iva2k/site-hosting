@@ -200,7 +200,7 @@ def install(options):
 
 def vhosts(output, port):
     """Read the concrete names that 127.0.0.1 reaches on this port. Apache lists the default vhost first."""
-    blocks: dict[str, dict[str, str | None]] = {}
+    blocks: dict[tuple[str, str], dict[str, str | None]] = {}
     hosts: dict[str, str | None] | None = None
     parking = False
     for line in output.splitlines():
@@ -208,7 +208,7 @@ def vhosts(output, port):
         named = re.match(r"\s*port (?:\d+|\*) namevhost (\S+)", line)
         alias = re.match(r"\s*alias (\S+)", line)
         if header:
-            hosts = blocks.setdefault(header[1], {}) if header[2] == str(port) else None
+            hosts = blocks.setdefault((header[1], header[2]), {}) if header[2] in (str(port), "*") else None
             if header[3] == "is":  # *:880 is a NameVirtualHost
                 continue
         match = header or named or alias
@@ -218,11 +218,16 @@ def vhosts(output, port):
             parking = not hosts
         name = match[3] if header else match[1]
         hosts[name.lower()] = None if parking else ""  # no canonical name known
-    # Apache uses the vhosts of the exact address, and those of * only without any.
-    found = blocks.get("127.0.0.1") or blocks.get("*")
-    if not found:
-        raise ValueError(f"apache2ctl -S listed no vhosts for 127.0.0.1:{port}")
-    return found
+    # Apache uses the vhosts of the exact address, and those of * only without any. The same goes for the port.
+    for address in ("127.0.0.1", "*"):
+        exact = blocks.get((address, str(port)), {})
+        every = blocks.get((address, "*"), {})
+        if exact:
+            # Names only on port * get the wrong vhost here: test them, to show it.
+            return {**dict.fromkeys(every, ""), **exact}
+        if every:
+            return every
+    raise ValueError(f"apache2ctl -S listed no vhosts for 127.0.0.1:{port}")
 
 
 def test_hosts(options, output):

@@ -49,6 +49,25 @@ class ApacheTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             apache.vhosts(other, 880)
 
+    def test_any_port(self):
+        site = "*:* site.test (/etc/apache2/any.conf:1)\n"
+        park = "*:880 parking.invalid (/etc/apache2/parking.conf:1)\n"
+        self.assertEqual(apache.vhosts(site, 880), {"site.test": None})
+        # Apache hides the site behind *:880, whatever the order. It is not parking, so the test fails for it.
+        for listing in (site + park, park + site):
+            self.assertEqual(apache.vhosts(listing, 880), {"parking.invalid": None, "site.test": ""})
+        self.assertEqual(apache.vhosts(site + park + park.replace("*:880", "*:*"), 880)["parking.invalid"], None)
+        local = "127.0.0.1:* local.test (/etc/apache2/local.conf:1)\n"
+        self.assertEqual(apache.vhosts(park + local, 880), {"local.test": None})
+        named = """*:* is a NameVirtualHost
+         default server parking.invalid (/etc/apache2/parking.conf:1)
+         port * namevhost parking.invalid (/etc/apache2/parking.conf:1)
+         port * namevhost site.test (/etc/apache2/any.conf:1)
+                 alias www.site.test
+"""
+        expected = {"parking.invalid": None, "site.test": "", "www.site.test": ""}
+        self.assertEqual(apache.vhosts(named, 880), expected)
+
     def test_forwarded_https(self):
         with patch.object(apache.http.client, "HTTPConnection") as connection:
             apache.probe(880, "example.test", "/")

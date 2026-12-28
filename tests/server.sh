@@ -71,6 +71,20 @@ grep -Fx 'parking.invalid ok' /tmp/apache-test
 if grep -F 'internal.test' /tmp/apache-test; then exit 1; fi
 rm "$other"
 
+# Apache hides a vhost for every port behind the parking vhost, and the test says so.
+any=/etc/apache2/sites-enabled/any-port.conf
+printf '<VirtualHost *>\n    ServerName any-port.test\n</VirtualHost>\n' >"$any"
+apache2ctl configtest
+apache2ctl graceful
+sleep 1
+code=0
+bin/site-hosting apache test >/tmp/apache-test || code=$?
+test "$code" = 1
+grep -Fx 'any-port.test FAILED / HTTP 200 (parked)' /tmp/apache-test
+rm "$any"
+apache2ctl graceful
+sleep 1
+
 # Keeping an unconverted ports.conf keeps the default vhost.
 ports=/etc/apache2/ports.conf
 default=/etc/apache2/sites-enabled/000-default.conf

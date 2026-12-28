@@ -136,7 +136,7 @@ The first of three switches: everything before it changes nothing for a real sit
 
 ## Todo
 
-### [Sprint12 2026-1227] [TO_REVIEW 056] Apache: a finished parking page, and tests that fit a real server
+### [Sprint12 2026-1227] [TO_REVIEW 057] Apache: a finished parking page, and tests that fit a real server
 
 The parking page is what a name with a route and no site shows. Decided 2026-12-26 by the user: the package brings a finished page and complete tests of its own, and an operator who has their own parking page, vhost or tests can keep them.
 
@@ -150,6 +150,8 @@ The parking page is what a name with a route and no site shows. Decided 2026-12-
 
 * [x] 056 | P3 | [BUG] Don't tell an operator to replace their own parking vhost. #### Found 2026-12-27 in the second review of Sprint12. With a custom `000-parking.conf` and the page of 1.0.0 still on disk, `apache status` and `install` suggested `--reinstall 000-parking.conf index.html`, which replaces the vhost that [#049] keeps. / Give the hint for a kept vhost only when it is exactly the one 1.0.0 installed. / Say in the docs that a custom vhost needs a `ServerName` that no site uses. RESULT 2026-1227: Compared the kept vhost with the text of 1.0.0, which matches the `v1.0.0` tag. The unit test covers a custom vhost, an edited 1.0.0 vhost and the original. Unit tests, Ruff, mypy and the Docker suite passed. | 055
 
+* [x] 057 | P3 | [BUG] Test vhosts declared for every port in `apache test`. #### Found 2026-12-27 in the third review of Sprint12. Without an inventory, `vhosts()` in `src/site_hosting/apache.py` dropped the `*:*` blocks of `apache2ctl -S`, which is how a `<VirtualHost *>` is listed. With only such vhosts the test stopped with "listed no vhosts"; next to a parking vhost on `*:880` it left the site out and exited 0. / Follow Apache's order, tried on Apache 2.4: the exact address before `*`, then the exact port before `*`, never merged. Test the names hidden behind the exact port too: they get the wrong vhost, usually parking. RESULT 2026-1227: Followed that order and tested the hidden names. Unit tests cover the combinations. The Docker suite puts a `<VirtualHost *>` next to parking on a real Apache and gets `FAILED / HTTP 200 (parked)` with exit code 1. Unit tests, Ruff, mypy, ShellCheck of the changed script and the Docker suite passed. | 056
+
 ### [Bugs]
 
-* [ ] 057 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 058 | P5 | _next_id: duplicate this line for a new task and bump this id |
