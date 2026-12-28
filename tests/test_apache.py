@@ -96,15 +96,17 @@ class ApacheTest(unittest.TestCase):
             "http://www.example.test:80/",
             "/",
         ):
-            self.assertTrue(apache.loops("www.example.test", location), location)
+            self.assertEqual(apache.redirect_name("www.example.test", location), "www.example.test", location)
         for location in (
-            "https://example.test/",
-            "http://example.test/",
             "http://www.example.test/en/",
             "https://www.example.test/en/",
+            "https://www.example.test:8443/",
+            "https://www.example.test/?en",
             "/en/",
         ):
-            self.assertFalse(apache.loops("www.example.test", location), location)
+            self.assertIsNone(apache.redirect_name("www.example.test", location), location)
+        for location in ("https://example.test/", "http://EXAMPLE.test"):
+            self.assertEqual(apache.redirect_name("www.example.test", location), "example.test", location)
 
         def probe(port, name, url):
             if name.endswith("example.test"):
@@ -128,6 +130,66 @@ class ApacheTest(unittest.TestCase):
                 "www.example.test FAILED / HTTP 301 redirects to itself",
                 "example.test ok",
             ],
+        )
+
+    def redirects(self, locations):
+        """Run the test without an inventory on sites that only redirect."""
+
+        def probe(port, name, url):
+            if name in locations:
+                return 301, {"Location": locations[name]}, b""
+            return 200, {"X-Site-Hosting-Parking": "1"}, b""
+
+        hosts = {"unassigned.invalid": None, **dict.fromkeys(locations, "")}
+        with (
+            patch.object(apache, "test_hosts", return_value=hosts),
+            patch.object(apache.subprocess, "run"),
+            patch.object(apache.subprocess, "check_output", return_value=self.listing),
+            patch.object(apache.socket, "create_connection"),
+            patch.object(apache, "probe", probe),
+            contextlib.redirect_stdout(io.StringIO()) as log,
+        ):
+            code = apache.test(argparse.Namespace(config=None, port=880))
+        return code, log.getvalue().splitlines()
+
+    def test_redirect_loop_through_names(self):
+        self.assertEqual(
+            self.redirects(
+                {
+                    "a.test": "https://b.test/",
+                    "b.test": "http://c.test/",
+                    "c.test": "https://a.test/",
+                    "into-loop.test": "https://a.test/",
+                    "elsewhere.test": "https://not-here.test/",
+                }
+            ),
+            (
+                1,
+                [
+                    "unassigned.invalid ok",
+                    "a.test FAILED / HTTP 301 redirects in a loop through b.test",
+                    "b.test FAILED / HTTP 301 redirects in a loop through c.test",
+                    "c.test FAILED / HTTP 301 redirects in a loop through a.test",
+                    "into-loop.test ok",
+                    "elsewhere.test ok",
+                ],
+            ),
+        )
+
+    def test_invalid_location(self):
+        self.assertEqual(
+            self.redirects(
+                {"host.test": "http://[bad/", "port.test": "http://port.test:x/", "later.test": "https://x.test/"}
+            ),
+            (
+                1,
+                [
+                    "unassigned.invalid ok",
+                    "host.test FAILED / HTTP 301 with an invalid Location 'http://[bad/'",
+                    "port.test FAILED / HTTP 301 with an invalid Location 'http://port.test:x/'",
+                    "later.test ok",
+                ],
+            ),
         )
 
     def test_results(self):

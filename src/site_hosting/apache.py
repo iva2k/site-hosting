@@ -10,7 +10,7 @@ import socket
 import subprocess
 import time
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from . import resource
 from .checks import APACHE
@@ -259,31 +259,54 @@ def probe(port, name, url):
         conn.close()
 
 
-def loops(name, location):
-    """Tell whether a redirect leads back to https://<name>/. The edge sends http://<name>/ there too."""
-    target = urljoin(f"https://{name}/", location).lower()
-    return bool(re.fullmatch(rf"(https://{re.escape(name)}(:443)?|http://{re.escape(name)}(:80)?)/?", target))
+def redirect_name(name, location):
+    """Name the site whose https://<name>/ a redirect leads to, if any. The edge sends http://<name>/ there too."""
+    target = urlsplit(urljoin(f"https://{name}/", location))
+    port = target.port  # raises ValueError if invalid, as urljoin does for a bad host
+    if (target.scheme, port) not in (("https", None), ("https", 443), ("http", None), ("http", 80)):
+        return None
+    if target.path not in ("", "/") or target.query or target.fragment:
+        return None
+    return target.hostname
+
+
+def loops(name, targets):
+    """Tell whether the redirects between names lead from this one back to it."""
+    seen = set()
+    step = targets.get(name)
+    while step and step != name and step not in seen:
+        seen.add(step)
+        step = targets.get(step)
+    return step == name
 
 
 def test(options):
     subprocess.run(["apache2ctl", "configtest"], check=True)
     output = subprocess.check_output(["apache2ctl", "-S"], text=True, stderr=subprocess.STDOUT)
     failed = False
-    for name, canonical in test_hosts(options, output).items():
-        problems = []
-        for url in ("/", "/server-status"):
+    hosts = test_hosts(options, output)
+    found: dict[str, list[str]] = {name: [] for name in hosts}
+    answers = {}
+    targets = {}
+    # Ask every name first: a redirect loop can run through several.
+    for name in hosts:
+        try:
+            status, headers, _ = probe(options.port, name, "/")
+        except (OSError, http.client.HTTPException) as error:
+            found[name].append(f"/ {error}")
+            continue
+        location = headers.get("Location")
+        if 300 <= status < 400 and location:
             try:
-                status, headers, body = probe(options.port, name, url)
-            except (OSError, http.client.HTTPException) as error:
-                problems.append(f"{url} {error}")
+                targets[name] = redirect_name(name, location)
+            except ValueError:
+                found[name].append(f"/ HTTP {status} with an invalid Location {location!a}")
                 continue
-            parked = "X-Site-Hosting-Parking" in headers
-            if url == "/server-status":
-                if re.search(
-                    rb"<title>Apache Status</title>|Apache Server Status for |^Total Accesses:", body, re.I | re.M
-                ):
-                    problems.append("exposed Apache /server-status")
-                continue
+        answers[name] = status, "X-Site-Hosting-Parking" in headers, location
+    for name, canonical in hosts.items():
+        problems = found[name]
+        if name in answers:
+            status, parked, location = answers[name]
             if canonical is None:
                 ok = parked and status == 200
             elif not canonical:
@@ -292,12 +315,21 @@ def test(options):
             elif name == canonical:
                 ok = not parked and status == 200
             else:
-                ok = not parked and status == 301 and headers.get("Location") == f"https://{canonical}/"
-            location = headers.get("Location")
-            if 300 <= status < 400 and location and loops(name, location):
-                problems.append(f"/ HTTP {status} redirects to itself")
+                ok = not parked and status == 301 and location == f"https://{canonical}/"
+            if loops(name, targets):
+                where = "to itself" if targets[name] == name else f"in a loop through {targets[name]}"
+                problems.append(f"/ HTTP {status} redirects {where}")
             elif not ok:
                 problems.append(f"/ HTTP {status}" + (" (parked)" if parked else ""))
+        try:
+            _, _, body = probe(options.port, name, "/server-status")
+        except (OSError, http.client.HTTPException) as error:
+            problems.append(f"/server-status {error}")
+        else:
+            if re.search(
+                rb"<title>Apache Status</title>|Apache Server Status for |^Total Accesses:", body, re.I | re.M
+            ):
+                problems.append("exposed Apache /server-status")
         print(name, "FAILED " + ", ".join(problems) if problems else "ok")
         failed |= bool(problems)
     for port in set(re.findall(r"(?:\*:|port )(\d+)\b", output)):

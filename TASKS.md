@@ -136,7 +136,7 @@ The first of three switches: everything before it changes nothing for a real sit
 
 ## Todo
 
-### [Sprint12 2026-1227] [TO_REVIEW 059] Apache: a finished parking page, and tests that fit a real server
+### [Sprint12 2026-1227] [TO_REVIEW 061] Apache: a finished parking page, and tests that fit a real server
 
 The parking page is what a name with a route and no site shows. Decided 2026-12-26 by the user: the package brings a finished page and complete tests of its own, and an operator who has their own parking page, vhost or tests can keep them.
 
@@ -156,6 +156,10 @@ The parking page is what a name with a route and no site shows. Decided 2026-12-
 
 * [x] 059 | P3 | [BUG] Catch redirect loops over http in `apache test`, and keep the parking page in ASCII. #### Found 2026-12-27 in the fifth review of Sprint12. / Without an inventory, a site that redirects to `http://<its own name>/` passed, but the edge sends http back to https, so it never loads. [#058] compared https addresses only. Count the http forms as loops too. / `apache install` and `status` print the page's diff, and its curly apostrophe stopped them with a UnicodeEncodeError under a locale such as `en_US.ISO-8859-1`. Write the page with escapes. RESULT 2026-1228: Fixed both, with unit tests. On a real Apache the Docker suite gets `FAILED / HTTP 301 redirects to itself` for a loop over http, and the page prints under `en_US.ISO-8859-1`. Unit tests, Ruff, mypy, ShellCheck of the changed script, actionlint and the Docker suite passed. | 058
 
+* [x] 060 | P3 | [BUG] Catch redirect loops through several names in `apache test`. #### Found 2026-12-28 in the sixth review of Sprint12. Without an inventory, two sites that redirect to each other both passed, though neither loads. [#058] and [#059] compared each name with itself only. / Follow the redirects between the tested names and fail every name in a loop. A name that only leads into a loop still passes; the names in the loop fail. RESULT 2026-1228: Asked every name for `/` first, then followed the redirects, with a unit test for a loop of three. On a real Apache the Docker suite gets `FAILED / HTTP 301 redirects in a loop through two.test` and the reverse. Unit tests, Ruff, mypy, ShellCheck of the changed script and the Docker suite passed. | 059
+
+* [x] 061 | P3 | [BUG] Don't let one invalid redirect stop `apache test`. #### Found 2026-12-28 in the sixth review of Sprint12. `Location: http://[bad/` raised a ValueError that ended the run without naming the site, and the remaining names and ports went untested. / Report that name as `FAILED` and go on. RESULT 2026-1228: Reported the invalid address, a bad port included, with a unit test for both. The Docker suite gets `FAILED / HTTP 301 with an invalid Location` from a real Apache and the results of the other names. Unit tests, Ruff, mypy, ShellCheck of the changed script and the Docker suite passed. | 060
+
 ### [Bugs]
 
-* [ ] 060 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 062 | P5 | _next_id: duplicate this line for a new task and bump this id |
