@@ -45,6 +45,12 @@ ServerRoot: "/etc/apache2"
             with self.assertRaises(FileNotFoundError):
                 apache.test(options)
 
+    def test_apache2ctl_outside_path(self):
+        with patch.object(apache.shutil, "which", return_value=None):
+            self.assertEqual(apache.apache2ctl("-S"), ["/usr/sbin/apache2ctl", "-S"])
+        with patch.object(apache.shutil, "which", return_value="/opt/apache2ctl"):
+            self.assertEqual(apache.apache2ctl("configtest"), ["/opt/apache2ctl", "configtest"])
+
     def test_forwarded_https(self):
         with patch.object(apache.http.client, "HTTPConnection") as connection:
             apache.probe(880, "example.test", "/")

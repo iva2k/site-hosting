@@ -13,6 +13,11 @@ Host workstation-test
 EOF
   bin/site-hosting check --only cert,names,headers --server workstation-test --config tests/sites.yaml --json > /tmp/remote
   jq -e 'length == 5 and all(.[]; .code==0)' /tmp/remote
+  # The PATH that Debian's sshd gives a user who isn't root. It lacks /usr/sbin, where apache2ctl is.
+  if ssh -n workstation-test 'PATH=/usr/local/bin:/usr/bin:/bin:/usr/games; command -v apache2ctl'; then exit 1; fi
+  ssh workstation-test 'PATH=/usr/local/bin:/usr/bin:/bin:/usr/games /repo/bin/site-hosting apache test --config -' \
+    < tests/sites.yaml > /tmp/remote
+  grep -Fx 'www.example.test ok' /tmp/remote
   rc=0
   bin/site-hosting apply-conf --server workstation-test --config tests/sites.yaml --json > /tmp/remote || rc=$?
   [[ $rc == 2 ]]

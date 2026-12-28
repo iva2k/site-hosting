@@ -38,6 +38,11 @@ OLD_VHOST = """<VirtualHost *:{port}>
 KEPT = 3  # exit code: nothing to do except files the operator changed, which stay
 
 
+def apache2ctl(*args):
+    """Its command line. Debian leaves /usr/sbin out of the PATH of a user who isn't root."""
+    return [shutil.which("apache2ctl") or "/usr/sbin/apache2ctl", *args]
+
+
 def stock(path):
     """Whether a file is still the one its Debian package installed."""
     if not shutil.which("dpkg-query"):
@@ -176,7 +181,7 @@ def install(options):
         if link:
             LINK.symlink_to(PARK)
         if link or changed or options.restart or disabled:
-            subprocess.run(["apache2ctl", "configtest"], check=True)
+            subprocess.run(apache2ctl("configtest"), check=True)
             restarted = True
             subprocess.run(
                 ["systemctl", "restart" if options.restart or PORTS in changed else "reload", "apache2"],
@@ -245,8 +250,8 @@ def probe(port, name, url):
 
 def test(options):
     hosts = names(options)  # first: it may come from stdin
-    subprocess.run(["apache2ctl", "configtest"], check=True)
-    output = subprocess.check_output(["apache2ctl", "-S"], text=True, stderr=subprocess.STDOUT)
+    subprocess.run(apache2ctl("configtest"), check=True)
+    output = subprocess.check_output(apache2ctl("-S"), text=True, stderr=subprocess.STDOUT)
     failed = False
     for name, main in hosts.items():
         problems = []
