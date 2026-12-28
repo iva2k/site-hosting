@@ -21,59 +21,29 @@ class ApacheTest(unittest.TestCase):
                  alias another.test
 """
 
-    def test_no_inventory(self):
+    def test_listed(self):
+        self.assertEqual(apache.listed(self.listing, 880), {"parking.invalid", "www.example.test", "example.test"})
+        self.assertEqual(apache.listed(self.listing, 8080), {"other.test", "another.test"})
+        more = """127.0.0.1:880          Local.test (/etc/apache2/local.conf:1)
+[::1]:880              six.test (/etc/apache2/six.conf:1)
+*:*                    any.test (/etc/apache2/any.conf:1)
+*:8080                 elsewhere.test (/etc/apache2/other.conf:1)
+ServerRoot: "/etc/apache2"
+"""
+        self.assertEqual(apache.listed(more, 880), {"local.test", "six.test", "any.test"})
+
+    def test_needs_inventory(self):
         options = argparse.Namespace(config=None, port=880)
-        with patch.object(apache, "load", side_effect=FileNotFoundError):
-            self.assertEqual(
-                apache.test_hosts(options, self.listing),
-                {"unassigned.invalid": None, "parking.invalid": None, "www.example.test": "", "example.test": ""},
-            )
-            options.config = apache.DEFAULT
+        with (
+            patch.object(apache, "DEFAULT", "tests/no-such-file.yaml"),
+            patch.object(apache.subprocess, "run") as run,
+        ):
+            with self.assertRaisesRegex(ValueError, "sites.EXAMPLE.yaml"):
+                apache.test(options)
+            run.assert_not_called()
+            options.config = "tests/no-such-file.yaml"
             with self.assertRaises(FileNotFoundError):
-                apache.test_hosts(options, self.listing)
-        self.assertEqual(apache.vhosts(self.listing, 8080), {"other.test": None, "another.test": None})
-
-    def test_other_addresses(self):
-        other = """10.0.0.5:880 is a NameVirtualHost
-         default server internal.test (/etc/apache2/internal.conf:1)
-         port 880 namevhost internal.test (/etc/apache2/internal.conf:1)
-                 alias inside.test
-[::1]:880 six.test (/etc/apache2/six.conf:1)
-"""
-        expected = {"parking.invalid": None, "www.example.test": "", "example.test": ""}
-        self.assertEqual(apache.vhosts(other + self.listing, 880), expected)
-        self.assertEqual(apache.vhosts(self.listing + other, 880), expected)
-        # The exact address hides the vhosts of *, so the test fails for them.
-        exact = "127.0.0.1:880 local.test (/etc/apache2/local.conf:1)\n"
-        hidden = {"local.test": None, "parking.invalid": "", "www.example.test": "", "example.test": ""}
-        self.assertEqual(apache.vhosts(exact + self.listing, 880), hidden)
-        self.assertEqual(apache.vhosts(self.listing + exact, 880), hidden)
-        # A name that the exact address has too is not hidden.
-        both = exact.replace("local.test", "parking.invalid")
-        self.assertEqual(apache.vhosts(both + self.listing, 880), expected)
-        with self.assertRaises(ValueError):
-            apache.vhosts(other, 880)
-
-    def test_any_port(self):
-        site = "*:* site.test (/etc/apache2/any.conf:1)\n"
-        park = "*:880 parking.invalid (/etc/apache2/parking.conf:1)\n"
-        self.assertEqual(apache.vhosts(site, 880), {"site.test": None})
-        # Apache hides the site behind *:880, whatever the order. It is not parking, so the test fails for it.
-        for listing in (site + park, park + site):
-            self.assertEqual(apache.vhosts(listing, 880), {"parking.invalid": None, "site.test": ""})
-        self.assertEqual(apache.vhosts(site + park + park.replace("*:880", "*:*"), 880)["parking.invalid"], None)
-        local = "127.0.0.1:* local.test (/etc/apache2/local.conf:1)\n"
-        self.assertEqual(
-            apache.vhosts(site + park + local, 880), {"local.test": None, "parking.invalid": "", "site.test": ""}
-        )
-        named = """*:* is a NameVirtualHost
-         default server parking.invalid (/etc/apache2/parking.conf:1)
-         port * namevhost parking.invalid (/etc/apache2/parking.conf:1)
-         port * namevhost site.test (/etc/apache2/any.conf:1)
-                 alias www.site.test
-"""
-        expected = {"parking.invalid": None, "site.test": "", "www.site.test": ""}
-        self.assertEqual(apache.vhosts(named, 880), expected)
+                apache.test(options)
 
     def test_forwarded_https(self):
         with patch.object(apache.http.client, "HTTPConnection") as connection:
@@ -86,138 +56,93 @@ class ApacheTest(unittest.TestCase):
         # install() prints the page's diff, also where the locale isn't UTF-8.
         self.assertTrue(Path("apache/parking.html").read_bytes().isascii())
 
-    def test_redirect_loop(self):
-        for location in (
-            "https://www.example.test/",
-            "https://WWW.example.test",
-            "https://www.example.test:443/",
-            "http://www.example.test/",
-            "http://www.example.test",
-            "http://www.example.test:80/",
-            "/",
-        ):
-            self.assertEqual(apache.redirect_name("www.example.test", location), "www.example.test", location)
-        for location in (
-            "http://www.example.test/en/",
-            "https://www.example.test/en/",
-            "https://www.example.test:8443/",
-            "https://www.example.test/?en",
-            "/en/",
-        ):
-            self.assertIsNone(apache.redirect_name("www.example.test", location), location)
-        for location in ("https://example.test/", "http://EXAMPLE.test"):
-            self.assertEqual(apache.redirect_name("www.example.test", location), "example.test", location)
+    def run_test(self, answers, domains, listing=None):
+        """Test an inventory on stdin against these answers. Any other name is parked."""
 
         def probe(port, name, url):
-            if name.endswith("example.test"):
-                return 301, {"Location": "https://www.example.test/"}, b""
-            return 200, {"X-Site-Hosting-Parking": "1"}, b""
+            if url == "/server-status":
+                return 200, {}, answers.get(name + url, b"")
+            answer = answers.get(name, (200, {"X-Site-Hosting-Parking": "1"}))
+            if isinstance(answer, Exception):
+                raise answer
+            return *answer, b""
 
         with (
-            patch.object(apache, "load", side_effect=FileNotFoundError),
             patch.object(apache.subprocess, "run"),
-            patch.object(apache.subprocess, "check_output", return_value=self.listing),
+            patch.object(apache.subprocess, "check_output", return_value=listing or ""),
             patch.object(apache.socket, "create_connection"),
             patch.object(apache, "probe", probe),
+            patch("sys.stdin", io.StringIO("server: {host: server}\ndomains:\n" + domains)),
             contextlib.redirect_stdout(io.StringIO()) as log,
         ):
-            self.assertEqual(apache.test(argparse.Namespace(config=None, port=880)), 1)
-        self.assertEqual(
-            log.getvalue().splitlines(),
-            [
-                "unassigned.invalid ok",
-                "parking.invalid ok",
-                "www.example.test FAILED / HTTP 301 redirects to itself",
-                "example.test ok",
-            ],
-        )
-
-    def redirects(self, locations):
-        """Run the test without an inventory on sites that only redirect."""
-
-        def probe(port, name, url):
-            if name in locations:
-                return 301, {"Location": locations[name]}, b""
-            return 200, {"X-Site-Hosting-Parking": "1"}, b""
-
-        hosts = {"unassigned.invalid": None, **dict.fromkeys(locations, "")}
-        with (
-            patch.object(apache, "test_hosts", return_value=hosts),
-            patch.object(apache.subprocess, "run"),
-            patch.object(apache.subprocess, "check_output", return_value=self.listing),
-            patch.object(apache.socket, "create_connection"),
-            patch.object(apache, "probe", probe),
-            contextlib.redirect_stdout(io.StringIO()) as log,
-        ):
-            code = apache.test(argparse.Namespace(config=None, port=880))
+            code = apache.test(argparse.Namespace(config="-", port=880))
         return code, log.getvalue().splitlines()
 
-    def test_redirect_loop_through_names(self):
+    def test_right_answers(self):
+        redirect = (301, {"Location": "https://www.example.test/"})
+        answers = {"www.example.test": (200, {}), **dict.fromkeys(("example.test", "alias.test"), redirect)}
+        domains = """ - {name: example.test, site: {name: Example, repo: test/site}}
+ - {name: alias.test, www: false, alias_of: example.test}
+ - {name: reserved.test, www: false}
+"""
+        names = ["unassigned.invalid", "example.test", "www.example.test", "alias.test", "reserved.test"]
+        listing = self.listing + "*:880 forgotten.test (/etc/apache2/forgotten.conf:1)\n"
         self.assertEqual(
-            self.redirects(
-                {
-                    "a.test": "https://b.test/",
-                    "b.test": "http://c.test/",
-                    "c.test": "https://a.test/",
-                    "into-loop.test": "https://a.test/",
-                    "elsewhere.test": "https://not-here.test/",
-                }
-            ),
+            self.run_test(answers, domains, listing),
             (
-                1,
-                [
-                    "unassigned.invalid ok",
-                    "a.test FAILED / HTTP 301 redirects in a loop through b.test",
-                    "b.test FAILED / HTTP 301 redirects in a loop through c.test",
-                    "c.test FAILED / HTTP 301 redirects in a loop through a.test",
-                    "into-loop.test ok",
-                    "elsewhere.test ok",
-                ],
+                0,
+                [f"{name} ok" for name in names]
+                + ["Warning: Apache has a vhost for forgotten.test, which is not in the inventory"],
             ),
         )
 
-    def test_invalid_location(self):
-        self.assertEqual(
-            self.redirects(
-                {"host.test": "http://[bad/", "port.test": "http://port.test:x/", "later.test": "https://x.test/"}
-            ),
-            (
-                1,
-                [
-                    "unassigned.invalid ok",
-                    "host.test FAILED / HTTP 301 with an invalid Location 'http://[bad/'",
-                    "port.test FAILED / HTTP 301 with an invalid Location 'http://port.test:x/'",
-                    "later.test ok",
-                ],
-            ),
-        )
-
-    def test_results(self):
-        options = argparse.Namespace(config="tests/sites.yaml", port=880)
+    def test_wrong_answers(self):
         parked = {"X-Site-Hosting-Parking": "1"}
+        wrong = {
+            "path.test": (301, {"Location": "https://path.test/en/"}),
+            "dot.test": (301, {"Location": "https://dot.test./"}),
+            "loop.test": (301, {"Location": "https://loop.test/"}),
+            "http.test": (301, {"Location": "http://http.test/"}),
+            "one.test": (301, {"Location": "https://two.test/"}),
+            "two.test": (301, {"Location": "https://one.test/"}),
+            "bad.test": (301, {"Location": "http://[bad/"}),
+            "hidden.test": (200, parked),
+            "locked.test": (401, {}),
+        }
+        domains = "".join(f" - {{name: {n}, www: false, site: {{name: N, repo: a/b}}}}\n" for n in wrong)
+        code, lines = self.run_test(wrong, domains)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines[0], "unassigned.invalid ok")
+        for line, (name, (status, headers)) in zip(lines[1:], wrong.items(), strict=True):
+            to = f" to {headers['Location']!r}" if "Location" in headers else ""
+            park = " (parked)" if headers is parked else ""
+            self.assertEqual(line, f"{name} FAILED / HTTP {status}{to}{park}, expected HTTP 200")
 
-        def probe(port, name, url):
-            if name == "unassigned.invalid":
-                return 200, parked, b"Reserved"
-            if name == "example.test":
-                return 301, {"Location": "https://wrong.test/"}, b""
-            return 200, {}, b"<title>Apache Status</title>" if url == "/server-status" else b""
-
-        with (
-            patch.object(apache.subprocess, "run"),
-            patch.object(apache.subprocess, "check_output", return_value=self.listing),
-            patch.object(apache.socket, "create_connection"),
-            patch.object(apache, "probe", probe),
-            contextlib.redirect_stdout(io.StringIO()) as log,
-        ):
-            self.assertEqual(apache.test(options), 1)
+    def test_wrong_redirect_and_parking(self):
+        answers = {
+            "www.example.test": (200, {}),
+            "example.test": (302, {"Location": "https://www.example.test/"}),
+            "reserved.test": (200, {}),
+            "gone.test": ConnectionRefusedError("refused"),
+            "www.example.test/server-status": b"<title>Apache Status</title>",
+        }
+        domains = """ - {name: example.test, site: {name: Example, repo: test/site}}
+ - {name: reserved.test, www: false}
+ - {name: gone.test, www: false}
+"""
         self.assertEqual(
-            log.getvalue().splitlines(),
-            [
-                "unassigned.invalid ok",
-                "example.test FAILED / HTTP 301",
-                "www.example.test FAILED exposed Apache /server-status",
-            ],
+            self.run_test(answers, domains),
+            (
+                1,
+                [
+                    "unassigned.invalid ok",
+                    "example.test FAILED / HTTP 302 to 'https://www.example.test/', "
+                    "expected HTTP 301 to 'https://www.example.test/'",
+                    "www.example.test FAILED exposed Apache /server-status",
+                    "reserved.test FAILED / HTTP 200, expected HTTP 200 (parked)",
+                    "gone.test FAILED / refused",
+                ],
+            ),
         )
 
 

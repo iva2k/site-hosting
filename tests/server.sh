@@ -35,7 +35,18 @@ for path in / /some/deep/path /assets/ /favicon.ico; do
 done
 curl -fsS -H 'Host: reserved.test' http://127.0.0.1:880/robots.txt | grep -Fx 'Disallow: /'
 grep -E '^\[[^]]+\] reserved\.test$' /var/log/apache2/parking.log
-bin/site-hosting apache test
+
+# The test takes its names from an inventory, also on stdin, and stops without one.
+code=0
+bin/site-hosting apache test 2>/tmp/apache-test || code=$?
+[[ $code == 2 ]]
+grep -F 'sites.EXAMPLE.yaml' /tmp/apache-test
+parked=/tmp/parked.yaml
+printf 'server: {host: server}\ndomains:\n - {name: reserved.test}\n' >"$parked"
+bin/site-hosting apache test --config - <"$parked" >/tmp/apache-test
+for name in unassigned.invalid reserved.test www.reserved.test; do
+  grep -Fx "$name ok" /tmp/apache-test
+done
 
 # An operator's default vhost uses a different directory and omits the marker.
 parking=/etc/apache2/sites-available/000-parking.conf
@@ -59,68 +70,61 @@ if grep -Fq 'locally changed' "$status"; then exit 1; fi
 bin/site-hosting apache install --reinstall 000-parking.conf
 sleep 1
 bin/site-hosting apache status
-bin/site-hosting apache test
+bin/site-hosting apache test --config "$parked"
 
-# A vhost on another address of the port is not the parking vhost.
-other=/etc/apache2/sites-enabled/other-address.conf
-printf '<VirtualHost 127.0.0.2:880>\n    ServerName internal.test\n</VirtualHost>\n' >"$other"
-apache2ctl configtest
-apache2ctl -S 2>&1 | grep -F '127.0.0.2:880'
-bin/site-hosting apache test >/tmp/apache-test
-grep -Fx 'parking.invalid ok' /tmp/apache-test
-if grep -F 'internal.test' /tmp/apache-test; then exit 1; fi
-rm "$other"
-
-# Apache hides a vhost for every port behind the parking vhost, and the test says so.
-any=/etc/apache2/sites-enabled/any-port.conf
-printf '<VirtualHost *>\n    ServerName any-port.test\n</VirtualHost>\n' >"$any"
-apache2ctl configtest
-apache2ctl graceful
-sleep 1
-code=0
-bin/site-hosting apache test >/tmp/apache-test || code=$?
-test "$code" = 1
-grep -Fx 'any-port.test FAILED / HTTP 200 (parked)' /tmp/apache-test
-rm "$any"
-apache2ctl graceful
-sleep 1
-
-# A vhost on the exact address hides those on every address, and the test says so.
-exact=/etc/apache2/sites-enabled/exact-address.conf
-sed -e 's/\*:880/127.0.0.1:880/' -e 's/parking\.invalid/exact.test/' "$parking" >"$exact"
-printf '<VirtualHost *:880>\n    ServerName hidden.test\n</VirtualHost>\n' >>"$exact"
+# Only the exact answer passes. The sites here redirect in circles, to a bad address, or not at all.
+wrong=/etc/apache2/sites-enabled/wrong.conf
+cp "$parked" /tmp/wrong.yaml
+site() {
+    printf '<VirtualHost *:880>\n    ServerName %s\n    %b\n</VirtualHost>\n' "$1" "$2" >>"$wrong"
+    printf ' - {name: %s, www: false, site: {name: Test, repo: test/site}}\n' "$1" >>/tmp/wrong.yaml
+}
+site path.test 'Redirect permanent / https://path.test/en/'
+site dot.test 'Redirect permanent / https://dot.test./'
+site loop.test 'Redirect permanent / https://loop.test/'
+site http-loop.test 'Redirect permanent / http://http-loop.test/'
+site one.test 'Redirect permanent / https://two.test/'
+site two.test 'Redirect permanent / https://one.test/'
+site bad.test 'Header always set Location "http://[bad/"\n    Redirect permanent / https://bad.test/'
+# Apache prefers *:880, the parking vhost, to a vhost for every port.
+printf '<VirtualHost *>\n    ServerName any-port.test\n</VirtualHost>\n' >>"$wrong"
+printf ' - {name: any-port.test, www: false, site: {name: Test, repo: test/site}}\n' >>/tmp/wrong.yaml
+# A vhost that the inventory lacks is only worth a warning.
+printf '<VirtualHost 127.0.0.2:880>\n    ServerName internal.test\n</VirtualHost>\n' >>"$wrong"
 apache2ctl configtest
 apache2ctl graceful
 sleep 1
 code=0
-bin/site-hosting apache test >/tmp/apache-test || code=$?
-test "$code" = 1
-grep -Fx 'exact.test ok' /tmp/apache-test
-grep -Fx 'hidden.test FAILED / HTTP 200 (parked)' /tmp/apache-test
-rm "$exact"
+bin/site-hosting apache test --config /tmp/wrong.yaml >/tmp/apache-test || code=$?
+cat /tmp/apache-test
+[[ $code == 1 ]]
+for answer in "path.test:301 to 'https://path.test/en/'" "dot.test:301 to 'https://dot.test./'" \
+  "loop.test:301 to 'https://loop.test/'" "http-loop.test:301 to 'http://http-loop.test/'" \
+  "one.test:301 to 'https://two.test/'" "two.test:301 to 'https://one.test/'" \
+  "bad.test:301 to 'http://[bad/'" 'any-port.test:200 (parked)'; do
+  grep -Fx "${answer%%:*} FAILED / HTTP ${answer#*:}, expected HTTP 200" /tmp/apache-test
+done
+grep -Fx 'reserved.test ok' /tmp/apache-test
+bin/site-hosting apache test --config "$parked" >/tmp/apache-test
+grep -Fx 'Warning: Apache has a vhost for internal.test, which is not in the inventory' /tmp/apache-test
 
-# A site that redirects to its own address, or in a circle, never loads. The edge turns http into https.
-loop=/etc/apache2/sites-enabled/loop.conf
-{
-    printf '<VirtualHost *:880>\n    ServerName loop.test\n    Redirect permanent / https://loop.test/\n</VirtualHost>\n'
-    printf '<VirtualHost *:880>\n    ServerName http-loop.test\n    Redirect permanent / http://http-loop.test/\n</VirtualHost>\n'
-    printf '<VirtualHost *:880>\n    ServerName one.test\n    Redirect permanent / https://two.test/\n</VirtualHost>\n'
-    printf '<VirtualHost *:880>\n    ServerName two.test\n    Redirect permanent / https://one.test/\n</VirtualHost>\n'
-    printf '<VirtualHost *:880>\n    ServerName bad.test\n    Header always set Location "http://[bad/"\n    Redirect permanent / https://bad.test/\n</VirtualHost>\n'
-} >"$loop"
+# A site on the exact address hides every vhost on *, parking included. The unknown name shows it.
+printf '<VirtualHost 127.0.0.1:880>\n    ServerName local.test\n    DocumentRoot /var/www/html\n</VirtualHost>\n' >"$wrong"
+printf '<VirtualHost *:880>\n    ServerName hidden.test\n</VirtualHost>\n' >>"$wrong"
+cp "$parked" /tmp/wrong.yaml
+printf ' - {name: hidden.test, site: {name: Test, repo: test/site}}\n' >>/tmp/wrong.yaml
+mkdir -p /var/www/html
+echo local >/var/www/html/index.html
 apache2ctl configtest
 apache2ctl graceful
 sleep 1
 code=0
-bin/site-hosting apache test >/tmp/apache-test || code=$?
-test "$code" = 1
-grep -Fx 'loop.test FAILED / HTTP 301 redirects to itself' /tmp/apache-test
-grep -Fx 'http-loop.test FAILED / HTTP 301 redirects to itself' /tmp/apache-test
-grep -Fx 'one.test FAILED / HTTP 301 redirects in a loop through two.test' /tmp/apache-test
-grep -Fx 'two.test FAILED / HTTP 301 redirects in a loop through one.test' /tmp/apache-test
-grep -F 'bad.test FAILED / HTTP 301 with an invalid Location ' /tmp/apache-test
-grep -Fx 'parking.invalid ok' /tmp/apache-test
-rm "$loop"
+bin/site-hosting apache test --config /tmp/wrong.yaml >/tmp/apache-test || code=$?
+cat /tmp/apache-test
+[[ $code == 1 ]]
+grep -Fx 'unassigned.invalid FAILED / HTTP 200, expected HTTP 200 (parked)' /tmp/apache-test
+grep -Fx "hidden.test FAILED / HTTP 200, expected HTTP 301 to 'https://www.hidden.test/'" /tmp/apache-test
+rm "$wrong"
 apache2ctl graceful
 sleep 1
 

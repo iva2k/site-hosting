@@ -10,10 +10,9 @@ import socket
 import subprocess
 import time
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
 
 from . import resource
-from .checks import APACHE
+from .checks import APACHE, answer, expected
 from .sites import DEFAULT, load
 
 PARK = APACHE / "sites-available/000-parking.conf"
@@ -199,49 +198,34 @@ def install(options):
     return KEPT * skipped
 
 
-def vhosts(output, port):
-    """Read the concrete names that 127.0.0.1 reaches on this port. Apache lists the default vhost first."""
-    blocks: dict[tuple[str, str], dict[str, str | None]] = {}
-    hosts: dict[str, str | None] | None = None
-    parking = False
+def listed(output, port):
+    """The names that apache2ctl -S lists on this port, on any address, without wildcards."""
+    names = set()
+    here = False
     for line in output.splitlines():
-        header = re.match(r"\s*(\S+):(\d+|\*)\s+(\S+)", line)
-        named = re.match(r"\s*port (?:\d+|\*) namevhost (\S+)", line)
-        alias = re.match(r"\s*alias (\S+)", line)
+        header = re.match(r"\S+:(\d+|\*)\s+(\S+)", line)
+        inner = re.match(r"\s+(?:port (?:\d+|\*) namevhost|alias) (\S+)", line)
         if header:
-            hosts = blocks.setdefault((header[1], header[2]), {}) if header[2] in (str(port), "*") else None
-            if header[3] == "is":  # *:880 is a NameVirtualHost
-                continue
-        match = header or named or alias
-        if hosts is None or not match:
-            continue
-        if not alias:
-            parking = not hosts
-        name = match[3] if header else match[1]
-        hosts[name.lower()] = None if parking else ""  # no canonical name known
-    # Apache prefers the exact address to *, then the exact port to *, and uses only the first match.
-    order = (("127.0.0.1", str(port)), ("127.0.0.1", "*"), ("*", str(port)), ("*", "*"))
-    found = [blocks[key] for key in order if blocks.get(key)]
-    if found:
-        # Names in the other blocks get the wrong vhost here: test them, to show it.
-        hidden = {name: "" for block in found[1:] for name in block if name not in found[0]}
-        return {**found[0], **hidden}
-    raise ValueError(f"apache2ctl -S listed no vhosts for 127.0.0.1:{port}")
+            here = header[1] in (str(port), "*")
+        if here and inner:
+            names.add(inner[1].lower())
+        elif here and header and header[2] != "is":  # "*:880 is a NameVirtualHost" has no name
+            names.add(header[2].lower())
+    return names
 
 
-def test_hosts(options, output):
+def names(options):
+    """Every name of the inventory with its primary domain, after a name that nobody has."""
     try:
         inventory = load(options.config or DEFAULT)
     except FileNotFoundError:
         if options.config is not None:
             raise
-        hosts = vhosts(output, options.port)
-    else:
-        hosts = {}
-        for domain in inventory.domains.values():
-            main = inventory.primary(domain.name)
-            for name in domain.names:
-                hosts[name] = main.canonical if main.site else None
+        raise ValueError(
+            f"apache test needs the site inventory: pass --config FILE, or - for stdin, or save it as {DEFAULT}. "
+            "sites.EXAMPLE.yaml shows the format"
+        ) from None
+    hosts = {name: inventory.primary(d.name) for d in inventory.domains.values() for name in d.names}
     unknown = "unassigned.invalid"
     while unknown in hosts:
         unknown = "x." + unknown
@@ -259,68 +243,21 @@ def probe(port, name, url):
         conn.close()
 
 
-def redirect_name(name, location):
-    """Name the site whose https://<name>/ a redirect leads to, if any. The edge sends http://<name>/ there too."""
-    target = urlsplit(urljoin(f"https://{name}/", location))
-    port = target.port  # raises ValueError if invalid, as urljoin does for a bad host
-    if (target.scheme, port) not in (("https", None), ("https", 443), ("http", None), ("http", 80)):
-        return None
-    if target.path not in ("", "/") or target.query or target.fragment:
-        return None
-    return target.hostname
-
-
-def loops(name, targets):
-    """Tell whether the redirects between names lead from this one back to it."""
-    seen = set()
-    step = targets.get(name)
-    while step and step != name and step not in seen:
-        seen.add(step)
-        step = targets.get(step)
-    return step == name
-
-
 def test(options):
+    hosts = names(options)  # first: it may come from stdin
     subprocess.run(["apache2ctl", "configtest"], check=True)
     output = subprocess.check_output(["apache2ctl", "-S"], text=True, stderr=subprocess.STDOUT)
     failed = False
-    hosts = test_hosts(options, output)
-    found: dict[str, list[str]] = {name: [] for name in hosts}
-    answers = {}
-    targets = {}
-    # Ask every name first: a redirect loop can run through several.
-    for name in hosts:
+    for name, main in hosts.items():
+        problems = []
         try:
             status, headers, _ = probe(options.port, name, "/")
         except (OSError, http.client.HTTPException) as error:
-            found[name].append(f"/ {error}")
-            continue
-        location = headers.get("Location")
-        if 300 <= status < 400 and location:
-            try:
-                targets[name] = redirect_name(name, location)
-            except ValueError:
-                found[name].append(f"/ HTTP {status} with an invalid Location {location!a}")
-                continue
-        answers[name] = status, "X-Site-Hosting-Parking" in headers, location
-    for name, canonical in hosts.items():
-        problems = found[name]
-        if name in answers:
-            status, parked, location = answers[name]
-            if canonical is None:
-                ok = parked and status == 200
-            elif not canonical:
-                # Without an inventory, a redirect or a protected site is legitimate.
-                ok = not parked and (200 <= status < 400 or status in (401, 403))
-            elif name == canonical:
-                ok = not parked and status == 200
-            else:
-                ok = not parked and status == 301 and location == f"https://{canonical}/"
-            if loops(name, targets):
-                where = "to itself" if targets[name] == name else f"in a loop through {targets[name]}"
-                problems.append(f"/ HTTP {status} redirects {where}")
-            elif not ok:
-                problems.append(f"/ HTTP {status}" + (" (parked)" if parked else ""))
+            problems.append(f"/ {error}")
+        else:
+            got, want = answer(status, headers), expected(main, name)
+            if got != want:
+                problems.append(f"/ {got}, expected {want}")
         try:
             _, _, body = probe(options.port, name, "/server-status")
         except (OSError, http.client.HTTPException) as error:
@@ -332,6 +269,10 @@ def test(options):
                 problems.append("exposed Apache /server-status")
         print(name, "FAILED " + ", ".join(problems) if problems else "ok")
         failed |= bool(problems)
+    # Nobody can own a .invalid name. The parking vhost has one.
+    for name in sorted(listed(output, options.port) - hosts.keys()):
+        if not name.endswith(".invalid"):
+            print(f"Warning: Apache has a vhost for {name}, which is not in the inventory")
     for port in set(re.findall(r"(?:\*:|port )(\d+)\b", output)):
         try:
             with socket.create_connection(("127.0.0.1", int(port)), timeout=2):

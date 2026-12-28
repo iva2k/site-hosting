@@ -44,13 +44,22 @@ Apache port (check `apache2ctl -S`) so unknown names reach it. Give it a `Server
 `Header always set X-Site-Hosting-Parking "1"`. Both `check` and `apache test` use this header
 to identify parking. `status` warns if the running fallback vhost omits it.
 
-Run `site-hosting apache test` to check each name on loopback with the edge's HTTPS header,
-the parking response for an unknown name and whether Apache exposes its status page.
-With `--config FILE` or the default `/etc/site-hosting/sites.yaml`, it checks exact canonical redirects too.
-Without either, it uses the names and aliases from `apache2ctl -S` on the selected port and expects
-the first vhost to handle parking. A name fails if Apache hides its vhost behind one for a more exact
-address or port, if its redirects lead back to it, directly or through other tested names, over https or http,
-or if it redirects to an invalid address.
+Run `site-hosting apache test --config sites.yaml` to compare what Apache answers on loopback, with the edge's
+HTTPS header, with the [site inventory](../README.md#site-inventory). It asks each name for `/` and passes when
+
+- a site's main name answers 200,
+- its other names, aliases included, answer 301 to exactly `https://<main name>/`,
+- a name without a site gets the parking page: 200 with `X-Site-Hosting-Parking`. So does a name that nobody has,
+- no name serves Apache's status page, and Apache listens on the ports of its vhosts. A port whose only vhost is for
+  one address, such as `127.0.0.1:881`, isn't checked.
+
+Any other answer fails and is shown next to the expected one. The exit code is 1 then, and 2 without an inventory.
+A vhost on the port that the inventory lacks gives a warning and leaves the exit code alone.
+The test doesn't follow redirects or compare pages, so it can't tell two sites apart that both answer 200.
+`site-hosting check --only deploy` compares the page.
+
+`--config -` reads the inventory from stdin, so a client that keeps its list elsewhere can send it over SSH:
+`ssh server site-hosting apache test --config - < sites.yaml`.
 
 ```bash
 sudo a2enmod rewrite remoteip deflate expires

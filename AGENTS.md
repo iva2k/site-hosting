@@ -32,6 +32,9 @@ A merge releases nothing: `v1` and the package on PyPI move only with a manual r
   repo, so the backlog and commands may name it, but not its domain or server.
 - **Nothing server-specific.** Host names, users, keys, addresses and domain lists come from the caller: the site
   repo's workflow inputs and secrets, or the edge's `--config` and `--env-file`.
+- **The list of names belongs to the client,** whoever or whatever runs `site-hosting`. A command that needs it takes an
+  inventory (`--config FILE`, or `-` for stdin) or stops. It never works the names or their right answers out from the
+  server, and never looks for a client's own data.
 - **`examples/AGENTS.md` is shared:** site repos keep everything above its "This server" marker unchanged and write
   their own part below it. Edit the shared part here, and keep it server-agnostic.
 - **Callers pin `@v1`.** Changes reach `main` by pull request ("Branches and pull requests" above). Moving `v1`

@@ -25,6 +25,8 @@ to the root-owned checkout's bin/site-hosting. No pip, virtual environment or de
 
 Copy [sites.EXAMPLE.yaml](sites.EXAMPLE.yaml) to /etc/site-hosting/sites.yaml, or pass
 `--config FILE` (use `-` for stdin) to `site-hosting sites`. Keep secrets out of this list.
+The list belongs to whoever runs `site-hosting`: write it by hand, or generate it from your own data and pass it to
+each command that needs it. A command never guesses names, so `site-hosting apache test` stops without a list.
 `server.host` is the SSH host GitHub reaches. `ssh` selects a workstation alias.
 Use `alias_of` for redirects and `www: false` for a single hostname.
 For the edge, keep `--config` for the edge settings and add `--sites FILE` to supply

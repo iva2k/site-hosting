@@ -13,14 +13,14 @@ apache2ctl configtest && apache2ctl graceful
 sleep 1
 [[ $(curl -s -o /dev/null -w '%{http_code}' -H 'Host: www.example.test' http://127.0.0.1:880/) == 301 ]]
 "$cli" apache test --config "$config"
-"$cli" apache test >/tmp/apache-test
+"$cli" apache test --config - <"$config" >/tmp/apache-test
 grep -Fx 'www.example.test ok' /tmp/apache-test
 grep -Fx 'example.test ok' /tmp/apache-test
 sed -i '/DocumentRoot/i\    <Location /server-status>\n        SetHandler server-status\n    </Location>' "$installed"
 apache2ctl configtest && apache2ctl graceful
 sleep 1
 code=0
-"$cli" apache test >/tmp/apache-test || code=$?
+"$cli" apache test --config "$config" >/tmp/apache-test || code=$?
 [[ $code == 1 ]]
 grep -F 'www.example.test FAILED exposed Apache /server-status' /tmp/apache-test
 cp "$conf" "$installed"
