@@ -238,7 +238,7 @@ Follow-ups from the reviews of [#088] and [#091], moved here from `[Bugs]` on 20
 
 ## Todo
 
-### [Sprint] Three parts on one core: edge, web and mail
+### [Sprint15 2026-1229] Three parts on one core: edge, web and mail
 
 Decided 2026-12-29 by the user. A domain usually needs a website and mail, often on different servers. So the package gets three parts, and each server installs only its own and holds only their secrets: **edge** (Traefik, website certificates, routes to any server), **web** (Apache, site deploys, parking) and **mail** (a docker-mailserver hub). They share one **core**: the inventory, running commands on a server, showing a change and asking, and the record of installed files. This extends the repo's scope from static sites to a domain's hosting.
 
