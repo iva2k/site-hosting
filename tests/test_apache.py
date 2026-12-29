@@ -34,9 +34,9 @@ ServerRoot: "/etc/apache2"
         self.assertEqual(apache.listed(more, 880), {"local.test", "six.test", "any.test"})
 
     def test_needs_inventory(self):
-        options = argparse.Namespace(config=None, port=880)
+        options = argparse.Namespace(config="tests/no-default.yaml", port=880)
         with (
-            patch.object(apache, "DEFAULT", "tests/no-such-file.yaml"),
+            patch.object(apache, "DEFAULT", "tests/no-default.yaml"),
             patch.object(apache.subprocess, "run") as run,
         ):
             with self.assertRaisesRegex(ValueError, "sites.EXAMPLE.yaml"):
@@ -45,6 +45,13 @@ ServerRoot: "/etc/apache2"
             options.config = "tests/no-such-file.yaml"
             with self.assertRaises(FileNotFoundError):
                 apache.test(options)
+
+    def test_empty_config_is_not_the_default(self):
+        # A client's unset variable must not test the server's own list instead.
+        with patch.object(apache, "DEFAULT", "tests/sites.yaml"):
+            self.assertIn("unassigned.invalid", apache.names(argparse.Namespace(config=apache.DEFAULT)))
+            with self.assertRaises(OSError):
+                apache.names(argparse.Namespace(config=""))
 
     def test_apache2ctl_outside_path(self):
         with patch.object(apache.shutil, "which", return_value=None):

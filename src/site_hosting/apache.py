@@ -256,9 +256,9 @@ def listed(output, port):
 def names(options):
     """Every name of the inventory with its primary domain, after a name that nobody has."""
     try:
-        inventory = load(options.config or DEFAULT)
+        inventory = load(options.config)
     except FileNotFoundError:
-        if options.config is not None:
+        if options.config != DEFAULT:
             raise
         raise ValueError(
             f"apache test needs the site inventory: pass --config FILE, or - for stdin, or save it as {DEFAULT}. "
