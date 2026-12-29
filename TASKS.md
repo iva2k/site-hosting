@@ -236,9 +236,7 @@ Follow-ups from the reviews of [#088] and [#091], moved here from `[Bugs]` on 20
 
 * [x] 093 | P5 | [BUG] Don't suggest `--remove-listen` when the port didn't move. #### Found 2026-12-28 in the review of [#089]. With a custom `000-parking.conf` on 880 only, `apache install --port 8880` keeps `ports.conf`, yet first prints that the old listener can go with `--remove-listen 880` once the edge uses 8880. The port stays 880, so that command is refused. / In `src/site_hosting/apache.py`, print the hint only when the port change is installed. / Check: a unit test with a kept vhost on the old port. RESULT 2026-1228: Apache now gives cleanup advice only after a successful install or in a preview that allows the port change. The edge plan uses that same preview. Unit tests cover a kept vhost, a failed restart and a successful move. The Docker suite verified both edge plans and the port move. Lint, type checks, unit tests, build, wheel and release checks passed, including the Windows-skipped symlink case on Linux. | 089
 
-## Todo
-
-### [Sprint15 2026-1229] [TO_REVIEW 107] Three parts on one core: edge, web and mail
+### [Sprint15 2026-1229] [REVIEWED 2026-1229 iva2k] Three parts on one core: edge, web and mail
 
 Decided 2026-12-29 by the user. A domain usually needs a website and mail, often on different servers. So the package gets three parts, and each server installs only its own and holds only their secrets: **edge** (Traefik, website certificates, routes to any server), **web** (Apache, site deploys, parking) and **mail** (a docker-mailserver hub). They share one **core**: the inventory, running commands on a server, showing a change and asking, and the record of installed files. This extends the repo's scope from static sites to a domain's hosting.
 
@@ -256,7 +254,9 @@ State on 2026-12-29: the edge deploy also sets up Apache (`edge_server.py`), the
 
 * [x] 107 | P2 | [BUG] The first `apache install` on a new server leaves Apache on port 80. #### Found 2026-12-29 while checking [#103]; 1.2.0 does it too. In a stock Ubuntu `ports.conf` a blank line comes before `Listen 80`. The pattern in `apache.settings` starts with `\s*`, which also matches that line's end, so the `# ` lands on the blank line and `Listen 80` stays. So the first `edge deploy` on a new server stops at the port check, seen on a throwaway server; the second one works. / Match only spaces and tabs there, and look for the same mistake in the other `(?m)` patterns with `^\s*`. / Check: a unit test with the stock file; on a throwaway server the first install comments out `Listen 80` and `status` then has nothing to do. / RESULT 2026-1229: the pattern matches only spaces and tabs before and inside the directive. The other two patterns with `^\s*` only read, so a line end there changes nothing. / Checked: a unit test with a blank line before the directive failed before the fix; on throwaway servers the first `edge deploy` to a new server with edge and web now succeeds, where the code on `main` stops at the port check, and `server install` has nothing to do on its second run. A server that is set up already sees no change. |
 
-### [Sprint] The mail part
+## Todo
+
+### [Sprint16 2026-1229] The mail part
 
 A client that runs a docker-mailserver hub with tools of its own brings them in. The design is [#097]'s. One release at the end holds everything a client needs to switch its hub and turn on its domains' mail names, so it has to change over only once.
 
