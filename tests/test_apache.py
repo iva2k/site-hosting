@@ -240,9 +240,17 @@ class Status(unittest.TestCase):
         output=None,
         config=None,
         pages=None,
+        remove_listen=None,
     ):
         options = argparse.Namespace(
-            port=port, page=page, reinstall=reinstall, action=action, restart=False, config=config, pages=pages
+            port=port,
+            page=page,
+            reinstall=reinstall,
+            action=action,
+            restart=False,
+            config=config,
+            pages=pages,
+            remove_listen=remove_listen,
         )
         self.log = output or io.StringIO()
         with contextlib.redirect_stdout(self.log), patch.object(apache, "stock", lambda path: stock):
@@ -493,18 +501,28 @@ class Status(unittest.TestCase):
 
     def test_port_change(self):
         apache.PORTS.write_bytes(apache.PORTS.read_bytes() + b"Listen 1234\n")
+        old = 880
         for port, files in ((8880, ["000-parking.conf"]), (8080, None)):
             self.assertEqual(self.install(port=port, reinstall=files), 0)
-            self.assertIn(f"<VirtualHost *:{port}>", apache.PARK.read_text())
+            self.assertIn(f"<VirtualHost *:{port} *:{old}>", apache.PARK.read_text())
             self.assertEqual(apache.PORTS.read_text().splitlines().count("Listen 1234"), 1)
-            self.assertEqual(apache.PORTS.read_text().count("Listen 127."), 1)
+            self.assertIn(apache.listener(old), apache.PORTS.read_text())
             self.assertIn(apache.listener(port), apache.PORTS.read_text())
             for _ in range(2):
                 self.assertEqual(self.install(), 0)
                 self.assertEqual(self.status(), 0)
+                self.assertIn(f"--remove-listen {old}", self.log.getvalue())
             with patch.object(apache, "test", return_value=0) as test:
                 self.status(action="test")
                 self.assertEqual(test.call_args.args[0].port, port)
+            self.assertEqual(self.status(remove_listen=old), 1)
+            self.assertIn(f"-Listen 127.0.0.1:{old}", self.log.getvalue())
+            self.assertIn(apache.listener(old), apache.PORTS.read_text())
+            self.assertEqual(self.install(remove_listen=old), 0)
+            self.assertNotIn(apache.listener(old), apache.PORTS.read_text())
+            self.assertIn(f"<VirtualHost *:{port}>", apache.PARK.read_text())
+            self.assertEqual(self.status(), 0)
+            old = port
         apache.PARK.write_bytes(apache.PARK.read_bytes() + b"# mine\n")
         before = apache.PORTS.read_bytes()
         self.assertEqual(self.install(port=880), apache.KEPT)
@@ -514,10 +532,24 @@ class Status(unittest.TestCase):
     def test_unmanaged_listener_stays(self):
         apache.PORTS.write_bytes(b"Listen 127.0.0.1:880\n")
         self.assertEqual(self.install(port=8880), 0)
+        with self.assertRaisesRegex(ValueError, "no unedited"):
+            self.install(remove_listen=880)
         self.assertIn("Listen 127.0.0.1:880\n", apache.PORTS.read_text())
+
+    def test_only_remove_an_old_listener_after_the_move(self):
+        self.install(port=8880)
+        before = apache.PORTS.read_bytes()
+        for options in (dict(remove_listen=8880), dict(port=880, remove_listen=8880)):
+            with self.assertRaisesRegex(ValueError, "installed port"):
+                self.install(**options)
+        apache.RECORD.unlink()
+        with self.assertRaisesRegex(ValueError, "valid record"):
+            self.install(port=8880, remove_listen=880)
+        self.assertEqual(apache.PORTS.read_bytes(), before)
 
     def test_missing_or_damaged_record(self):
         self.install(port=8880)
+        self.install(remove_listen=880)
         before = apache.PORTS.read_bytes()
         apache.RECORD.unlink()
         for data in (None, "bad", "[]", '{"port":880,"hashes":{"index.html":false}}'):
@@ -535,7 +567,7 @@ class Status(unittest.TestCase):
         # An unedited vhost follows an explicit port. Without a record, the old listener stays.
         apache.PARK.write_bytes(ours)
         self.assertEqual(self.install(port=880), 0)
-        self.assertIn("<VirtualHost *:880>", apache.PARK.read_text())
+        self.assertIn("<VirtualHost *:880 *:8880>", apache.PARK.read_text())
         self.assertEqual(apache.PORTS.read_bytes(), before + b"\n" + apache.listener(880).encode())
 
     def test_rollback(self):
@@ -594,7 +626,7 @@ class Status(unittest.TestCase):
         self.assertEqual(self.install(port=880), 0)
         self.assertEqual(apache.RECORD.read_bytes(), before)
         self.assertEqual(self.install(port=8880), 0)
-        self.assertEqual(apache.PARK.read_text().count("<VirtualHost *:8880>"), 2)
+        self.assertEqual(apache.PARK.read_text().count("<VirtualHost *:8880 *:880>"), 2)
         self.assertEqual(named.read_text(), "coming soon")
         with self.assertRaisesRegex(ValueError, "--page"):
             self.install(page=other)

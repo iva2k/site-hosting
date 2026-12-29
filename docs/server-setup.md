@@ -36,9 +36,9 @@ installs. With a missing or damaged record it keeps unknown files. Releases 1.0.
 The first install recognizes their unedited files and updates them, also when it changes the pages or the port.
 
 `install`, `status` and `test` use `--port`, then the recorded port, then 880. With no valid record and a
-parking vhost on a different port, pass `--port` explicitly. Moving the vhost moves the marked loopback
-`Listen` that the installer added to `ports.conf`. Existing unmarked and edited listeners stay in place.
-Update individual sites and the edge separately when changing ports.
+parking vhost on a different port, pass `--port` explicitly. Changing the port keeps the old listener.
+The managed parking vhost answers on the new port and on every marked loopback listener until you
+[remove the old listener](#change-the-apache-port).
 
 #### Parking pages
 
@@ -110,14 +110,27 @@ sudo a2enmod rewrite remoteip deflate expires
 
 In `/etc/apache2/ports.conf`, set `Listen 127.0.0.1:880`. Remove `Listen 80` if nothing else needs it. Then run `sudo systemctl restart apache2`.
 
-A server set up with the earlier `127.0.0.1:8080` moves without a break: add `Listen 127.0.0.1:880` next to it; deploy
-every site's vhost with both ports (`<VirtualHost *:8080 *:880>`); set the edge config's `apache.url` to
-`http://127.0.0.1:880` and deploy the edge; then drop 8080 from `ports.conf` and the vhosts. The edge's server step
-keeps whichever port `apache.url` names.
+#### Change the Apache port
 
-Before moving to another port, look at `ports.conf`. If the old `Listen` has the comment `# Added by site-hosting`
-above it, delete that comment line. Otherwise the server step, which runs before the edge deploy, removes the old
-`Listen`, and every site answers 502 until the edge uses the new port. Drop the old `Listen` by hand at the end.
+For example, to move from 8080 to 880, first update the server checkout to a release with
+`--remove-listen`. Older installers can remove a marked listener during the move.
+
+1. Deploy every site's vhost with both ports (`<VirtualHost *:8080 *:880>`). Do the same for a custom
+   parking vhost. If the old listener is unmarked, arrange parking on that port yourself.
+2. Set the edge config's `apache.url` to `http://127.0.0.1:880`. Run the server step with `--server-only`
+   or run `sudo site-hosting apache install --port 880` on the server. Check both ports before switching.
+3. Deploy the edge and verify that it serves the sites through port 880. If the deploy fails, keep both
+   ports until the edge has switched.
+4. Remove 8080 from the site vhosts and any custom parking vhost. For a listener marked
+   `# Added by site-hosting`, preview the removal and then apply it on the server.
+
+   ```bash
+   site-hosting apache status --remove-listen 8080
+   sudo site-hosting apache install --remove-listen 8080
+   ```
+
+   This requires a valid record and refuses to remove the installed port. For an unmarked or edited
+   listener, review and remove it by hand, then run `sudo apache2ctl configtest && sudo systemctl restart apache2`.
 
 ### 2. Put the scripts on the server
 

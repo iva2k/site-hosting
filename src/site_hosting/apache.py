@@ -28,6 +28,7 @@ PORTS = APACHE / "ports.conf"
 STATUS = APACHE / "mods-available/status.conf"
 PARKING_LOG = Path("/var/log/apache2/parking.log")
 RECORD = APACHE / "site-hosting.json"
+LISTENER_PREFIX = "# Added by site-hosting\nListen 127.0.0.1:"
 # What 1.0.0 and 1.1.0 wrote. Only they left no record, so this list is complete. Never update it with a template.
 OLD_PAGE = "<!doctype html><title>Site pending</title><p>Site pending</p>\n"
 OLD_VHOST = """<VirtualHost *:{port}>
@@ -154,7 +155,7 @@ def owned(record, path, old):
 
 
 def listener(port):
-    return f"# Added by site-hosting\nListen 127.0.0.1:{port}\n"
+    return f"{LISTENER_PREFIX}{port}\n"
 
 
 def marker(page):
@@ -168,7 +169,7 @@ def page_paths(parking):
     }
 
 
-def parking_vhost(port, names, page, path):
+def parking_vhost(addresses, names, page, path):
     # Apache chooses the vhost. No part of the request is interpolated into a filename.
     aliases = "".join(f"    ServerAlias {host}\n" for host in names[1:])
     index = ""
@@ -178,7 +179,7 @@ def parking_vhost(port, names, page, path):
         DirectoryIndex {path.name}
     </IfModule>
 """
-    return f"""<VirtualHost *:{port}>
+    return f"""<VirtualHost {addresses}>
     ServerName {names[0]}
 {aliases}{index}    DocumentRoot {PAGE.parent}
     <IfModule alias_module>
@@ -197,13 +198,14 @@ def parking_vhost(port, names, page, path):
 """
 
 
-def parking_config(port, parking):
+def parking_config(ports, parking):
     groups = {parking.get("*"): ["parking.invalid"]}
     for name, page in sorted(parking.items()):
         if name != "*":
             groups.setdefault(page, []).append(name)
     paths = page_paths(parking)
-    return "".join(parking_vhost(port, names, page, paths[page]) for page, names in groups.items())
+    addresses = " ".join(f"*:{port}" for port in ports)
+    return "".join(parking_vhost(addresses, names, page, paths[page]) for page, names in groups.items())
 
 
 def parking_files(options, previous):
@@ -235,20 +237,30 @@ def parking_files(options, previous):
     return parking, files
 
 
-def settings(port, parking, record=None):
+def settings(port, parking, remove_listen=None):
     ports = PORTS.read_text()
     ports = re.sub(r"(?im)^(\s*Listen\s+(?:\S+:)?80(?:\s+http)?[ \t]*)$", r"# \1", ports)
-    if record and port != record.port:
-        # Preserve every pre-existing or edited listener, even on the old port.
-        ports = re.sub("^" + re.escape(listener(record.port)), "", ports, count=1, flags=re.M)
+    if remove_listen is not None:
+        ports, removed = re.subn("^" + re.escape(listener(remove_listen)), "", ports, count=1, flags=re.M)
+        if not removed:
+            raise ValueError(f"no unedited site-hosting listener on port {remove_listen} in {PORTS}")
     # A second Listen on the same port fails, so look in every file that may hold one.
     found = listens(port, ports)
     if not found:
         ports += ("" if ports.endswith("\n\n") else "\n") + listener(port)
     elif f"127.0.0.1:{port}" not in found:
         print(f"Keeping Listen {', '.join(found)}, which other hosts may reach. The edge needs 127.0.0.1:{port}")
+    # Keep unknown names off real sites on the old port until the edge has switched.
+    parking_ports = [port]
+    for old in re.findall("^" + re.escape(LISTENER_PREFIX) + r"(\d+)\n", ports, re.M):
+        if int(old) != port:
+            parking_ports.append(int(old))
+            print(
+                f"Keeping Listen 127.0.0.1:{old}. After the edge uses port {port}, run "
+                f"sudo site-hosting apache install --remove-listen {old}"
+            )
     return {
-        PARK: parking_config(port, parking or {}),
+        PARK: parking_config(parking_ports, parking or {}),
         PORTS: ports,
         STATUS: "# Keep mod_status available without a public handler.\nExtendedStatus On\n",
         PAGE.with_name("robots.txt"): "User-agent: *\nDisallow: /\n",
@@ -325,7 +337,10 @@ def replacing(options, *paths):
 def install(options, record=None):
     previous = record.parking if record else {}
     parking, pages = parking_files(options, previous)
-    desired = {**settings(options.port, parking, record), **pages}
+    if options.remove_listen is not None:
+        if not record or record.port != options.port or options.remove_listen == options.port:
+            raise ValueError("--remove-listen needs a valid record and cannot change or remove the installed port")
+    desired = {**settings(options.port, parking, options.remove_listen), **pages}
     proposed = Record(options.port, record.hashes.copy() if record else {}, parking)
     selected = options.reinstall or ()
     replace_all = options.reinstall == []  # bare --reinstall
@@ -379,7 +394,7 @@ def install(options, record=None):
             or (replace_all and (path not in pages or options.page))
             or (path in pages and PAGE.name in selected)
             or path.name in selected
-            or (path == PORTS and (not selected or PARK in changed))
+            or (path == PORTS and (not selected or PARK in changed or options.remove_listen is not None))
             or (path != PORTS and (managed or (not selected and stock(path))))
         ):
             changed[path] = text
