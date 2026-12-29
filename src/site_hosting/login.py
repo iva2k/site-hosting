@@ -9,7 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .operations import confirm
+from .ask import confirm
 
 ADD = r"""set -eu
 umask 077

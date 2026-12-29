@@ -245,8 +245,9 @@ git -C /tmp/edge-server remote add origin /tmp/edge-server
 ln -s /repo/bin /tmp/edge-server/bin
 server_step() {
   PYTHONPATH=src python3 -c 'import sys
-from site_hosting.edge_server import build_server_script
-print(build_server_script(sys.argv[1], listen="127.0.0.1:" + sys.argv[2],
+from site_hosting.server import build_server_script
+from site_hosting.web_server import web_step
+print(build_server_script(sys.argv[1], steps=[web_step("127.0.0.1:" + sys.argv[2])],
                           directory="/tmp/edge-server", server_ref="main"))' "$@" | bash
 }
 cp "$parking" /tmp/managed-parking.conf

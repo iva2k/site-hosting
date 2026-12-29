@@ -10,7 +10,7 @@ installs only the ones it needs and holds only their secrets.
 | Part | What it does | Code |
 | --- | --- | --- |
 | **edge** | Traefik: website certificates, and a route to the server that has each site | `edge_*.py`, `edge/` |
-| **web** | Apache, site deploys, parking pages, the checks of a site | `apache.py`, `operations.py`, `checks.py`, `agents.py`, `scripts/` |
+| **web** | Apache, site deploys, parking pages, the checks of a site | `apache.py`, `operations.py`, `checks.py`, `agents.py`, `web_server.py`, `scripts/` |
 | **mail** | A docker-mailserver hub: mailboxes, relays, a certificate per domain | new |
 | **core** | What the parts share | below |
 
@@ -28,13 +28,13 @@ installs only the ones it needs and holds only their secrets.
 
 Only what two parts really use. The rest of the working edge and Apache code stays where it is.
 
-| Shared piece | Today | Used by |
+| Shared piece | Module | Used by |
 | --- | --- | --- |
 | Inventory | `sites.py` | all |
-| SSH: tools, key login, a script in one session | `edge_ssh.py`, `edge_keys.py`, `login.py`, `remote.py` | the server step of every part |
-| Questions on the terminal | `edge_interview.py` and `operations.py`, one each | all |
-| The server step: packages, and the checkout in `/opt/site-hosting` | `edge_server.py`, mixed with Apache's modules and port | all |
-| Replace files with a diff, a backup and a rollback; the record of their hashes | `apache.py` | web, mail |
+| SSH: tools, key login, a script in one session | `ssh.py`, `session.py`, `login.py`, `remote.py` | the server step of every part |
+| Questions on the terminal | `ask.py` | all |
+| The server step: packages, and the checkout in `/opt/site-hosting`. A part adds its own setup with a `Step` | `server.py` | all |
+| Replace files with a diff, a backup and a rollback; write a record in one step | `files.py` | web, mail |
 
 The edge keeps its own way to compare and push files (`edge_diff.py`, `edge_upload.py`) and its list of deployed servers
 (`edge_records.py`): it works over SSH from the workstation, and nothing else does it like that. Apache's record keeps

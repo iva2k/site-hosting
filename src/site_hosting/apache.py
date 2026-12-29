@@ -1,6 +1,5 @@
 """Manage Apache's loopback port, neutral default vhost and status policy."""
 
-import difflib
 import hashlib
 import http.client
 import json
@@ -10,15 +9,13 @@ import shlex
 import shutil
 import socket
 import subprocess
-import sys
-import tempfile
-import time
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import resource
 from .checks import APACHE, answer, expected
+from .files import digest, replaced, show_diff, write_whole
 from .sites import DEFAULT, DOMAIN, PAGE_NAME, load
 
 PARK = APACHE / "sites-available/000-parking.conf"
@@ -98,15 +95,7 @@ class Record:
     parking: dict[str, str] = field(default_factory=dict)
 
     def save(self):
-        # The Apache config directory belongs to root. Readers must see either complete record.
-        with tempfile.NamedTemporaryFile(dir=RECORD.parent, delete=False) as out:
-            tmp = Path(out.name)
-        try:
-            tmp.write_bytes((json.dumps(vars(self), sort_keys=True, indent=2) + "\n").encode())
-            tmp.chmod(0o644)
-            tmp.replace(RECORD)
-        finally:
-            tmp.unlink(missing_ok=True)
+        write_whole(RECORD, (json.dumps(vars(self), sort_keys=True, indent=2) + "\n").encode())
 
 
 def read_record():
@@ -135,10 +124,6 @@ def read_record():
 def vhost_ports(text):
     for addresses in re.findall(r"(?im)^\s*<VirtualHost\s+([^>]+)>", text):
         yield from map(int, re.findall(r":(\d+)(?=\s|$)", addresses))
-
-
-def digest(text):
-    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def owned(record, path, old):
@@ -393,16 +378,7 @@ def install(options, record=None):
             and path.name not in selected
         ):
             continue  # the operator's own parking page
-        diff = "".join(
-            difflib.unified_diff(
-                (old or "").splitlines(True),
-                (text or "").splitlines(True),
-                str(path),
-                "removed" if text is None else "proposed",
-            )
-        )
-        encoding = sys.stdout.encoding or "utf-8"
-        print(diff.encode(encoding, "backslashreplace").decode(encoding))
+        show_diff(path, old, text)
         if (
             old is None
             or (replace_all and (not is_page or options.page))
@@ -469,7 +445,6 @@ def apply_changes(options, changed, link, converted, record):
     """Roll back the settings and page removals together if Apache or the record write fails."""
     if not hasattr(os, "geteuid") or os.geteuid() != 0:
         raise ValueError("run sudo site-hosting apache install")
-    backups: dict[Path, Path | None] = {}
     default = APACHE / "sites-enabled/000-default.conf"
     disabled = None
     restarted = False
@@ -484,41 +459,25 @@ def apply_changes(options, changed, link, converted, record):
             disabled = os.readlink(default)
             print("Disabling the default port 80 vhost")
             default.unlink()
-        for path, text in changed.items():
-            path.parent.mkdir(exist_ok=True)
-            backup = None
-            if path.exists():
-                backup = path.with_name(path.name + ".bak-" + str(time.time_ns()))
-                shutil.copy2(path, backup)
-            backups[path] = backup
-            if text is None:
-                path.unlink()
-            else:
-                path.write_bytes(text.encode())
-                path.chmod(0o644)
-        if link:
-            LINK.symlink_to(PARK)
-        reload = link or changed or options.restart or disabled
-        if reload or record:
-            subprocess.run(apache2ctl("configtest"), check=True)
-        if reload:
-            restarted = True
-            subprocess.run(
-                ["systemctl", "restart" if options.restart or PORTS in changed else "reload", "apache2"],
-                check=True,
-            )
-        if record:
-            record.save()
+        with replaced(changed):
+            if link:
+                LINK.symlink_to(PARK)
+            reload = link or changed or options.restart or disabled
+            if reload or record:
+                subprocess.run(apache2ctl("configtest"), check=True)
+            if reload:
+                restarted = True
+                subprocess.run(
+                    ["systemctl", "restart" if options.restart or PORTS in changed else "reload", "apache2"],
+                    check=True,
+                )
+            if record:
+                record.save()
     except BaseException:
         if disabled and not default.exists():
             default.symlink_to(disabled)
         if link and LINK.is_symlink():
             LINK.unlink()
-        for path, backup in backups.items():
-            if backup:
-                shutil.copy2(backup, path)
-            else:
-                path.unlink(missing_ok=True)
         if restarted:  # a failed restart leaves Apache stopped
             subprocess.run(["systemctl", "restart", "apache2"])
         raise

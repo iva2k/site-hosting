@@ -14,19 +14,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import agents, apache, interactive, resource
+from .ask import confirm, terminal
 from .checks import SHARED, check, conf_current, deployed, privileged, request, site_owner
 from .sites import Domain, Inventory
-
-
-def terminal():
-    if not interactive():
-        raise ValueError("a terminal is required for this step")
-
-
-def confirm(question):
-    terminal()
-    if input(question + " [y/N] ").lower() not in ("y", "yes"):
-        raise ValueError("declined")
 
 
 def root_command():

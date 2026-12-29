@@ -13,6 +13,7 @@ from .checks import check
 from .edge_deploy import main as deploy_edge
 from .remote import remote
 from .sites import DEFAULT, load
+from .web_server import web_step
 
 
 def main() -> int:
@@ -23,16 +24,21 @@ def main() -> int:
         return 2
 
 
+def edge(diff_only: bool = False) -> int:
+    """edge deploy and edge diff, also for edge/deploy.py. The edge and the web part meet only here."""
+    return deploy_edge(diff_only, web_step)
+
+
 def run() -> int:
     args = sys.argv[1:]
     if args[:2] in (["edge", "deploy"], ["edge", "diff"]):
         sys.argv = ["site-hosting edge " + args[1], *args[2:]]
-        return deploy_edge(diff_only=args[1] == "diff")
+        return edge(diff_only=args[1] == "diff")
     parser = argparse.ArgumentParser(prog="site-hosting", description=__doc__)
     parser.add_argument("--version", action="version", version=version_label())
     commands = parser.add_subparsers(required=True, dest="command")
-    edge = commands.add_parser("edge", help="Operate Traefik")
-    sub = edge.add_subparsers(required=True)
+    traefik = commands.add_parser("edge", help="Operate Traefik")
+    sub = traefik.add_subparsers(required=True)
     sub.add_parser("diff", help="Compare rendered files with the live edge")
     sub.add_parser("deploy", help="Render or deploy the edge")
     sites = commands.add_parser("sites", help="List sites and aliases")

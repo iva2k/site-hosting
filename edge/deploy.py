@@ -7,7 +7,7 @@ from pathlib import Path
 
 if (Path(__file__).resolve().parents[1] / "src/site_hosting").is_dir():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from site_hosting.edge_deploy import main  # noqa: E402
+from site_hosting.cli import edge as main  # noqa: E402
 
 if __name__ == "__main__":
     try:

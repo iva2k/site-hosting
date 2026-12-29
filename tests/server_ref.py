@@ -4,7 +4,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from site_hosting.edge_server import SERVER_SCRIPT_BODY
+from site_hosting.server import SERVER_SCRIPT_BODY
+from site_hosting.web_server import web_step
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
@@ -37,7 +38,8 @@ REPO={repo}
 REF={ref}
 ALLOW_BACK={allow}
 TARGET={git("rev-parse", ref)}
-LISTEN=127.0.0.1:8880
+PARTS=web
+{web_step("127.0.0.1:8880").script}
 {body}
 PACKAGES=""
 MODULES=""

@@ -1,0 +1,98 @@
+"""What a server with the web part needs: Apache, its modules and its port behind the edge."""
+
+import shlex
+
+from .server import Step
+
+DEFAULT_LISTEN = "127.0.0.1:880"
+
+SCRIPT = r"""
+MODULES="headers rewrite remoteip deflate expires"
+PORTS=/etc/apache2/ports.conf
+# A Listen on port 80 (with or without a protocol), which the edge (Traefik) takes.
+LISTEN80='^[[:space:]]*Listen[[:space:]]+([^[:space:]]*:)?80([[:space:]]+[[:alnum:]]+)?[[:space:]]*$'
+web_restart=0
+
+modules_off() {
+  local m out=""
+  for m in $MODULES; do
+    [ -e "/etc/apache2/mods-enabled/$m.load" ] || out="$out $m"
+  done
+  echo "${out# }"
+}
+
+# The address of every Listen on $LISTEN's port in the files Apache reads.
+listens_on_port() {
+  cat -- "$PORTS" /etc/apache2/conf-enabled/*.conf /etc/apache2/sites-enabled/* 2>/dev/null |
+    sed -nE 's/^[[:space:]]*Listen[[:space:]]+([^[:space:]]+).*/\1/p' | grep -E "(^|:)${LISTEN##*:}\$"
+}
+
+web_inspect() {
+  local off onport files
+  if [ ! -f "$PORTS" ]; then
+    echo "plan: once apache2 is in: enable modules $MODULES, and Listen $LISTEN in ports.conf instead of Listen 80"
+  else
+    off=$(modules_off)
+    if [ -n "$off" ]; then echo "plan: enable Apache modules: $off"; else echo "ok: Apache modules: $MODULES"; fi
+    onport=$(listens_on_port | tr '\n' ' ')
+    if [ -z "$onport" ]; then
+      echo "plan: ports.conf: add Listen $LISTEN, where the edge sends requests"
+    elif ! listens_on_port | grep -qxF "$LISTEN"; then
+      echo "warn: Apache listens on ${onport% }, which other hosts may reach; the edge needs only $LISTEN"
+    else
+      echo "ok: Apache listens on $LISTEN"
+    fi
+    if grep -qsE "$LISTEN80" "$PORTS"; then
+      echo "plan: ports.conf: comment out Listen 80, so the edge (Traefik) can take :80; vhosts on *:80 stop answering"
+    fi
+    files=$(grep -lsE "$LISTEN80" /etc/apache2/conf-enabled/*.conf /etc/apache2/sites-enabled/* | tr '\n' ' ')
+    [ -z "$files" ] || echo "warn: Listen 80 in ${files% }, which the edge needs: remove it by hand"
+    [ ! -e /etc/apache2/mods-enabled/ssl.load ] ||
+      echo "warn: mod_ssl is enabled, so Apache may hold :443, which the edge needs: sudo a2dismod ssl, if no site uses it"
+  fi
+}
+
+web_installed() {
+  local rc=0
+  # Only Apache's plan knows if a kept vhost prevents the port change.
+  "$DIR/bin/site-hosting" apache status --port "${LISTEN##*:}" |
+    sed -nE 's/^Keeping (Listen 127[.]0[.]0[.]1:[0-9]+[.].*--remove-listen [0-9]+)$/warn: keeping \1/p'
+  rc=${PIPESTATUS[0]}
+  case $rc in
+    0) ;;
+    3) echo "warn: changed Apache settings stay as they are: review them with $DIR/bin/site-hosting apache status --port ${LISTEN##*:}" ;;
+    *) echo "plan: install missing Apache settings" ;;
+  esac
+}
+
+web_prepare() {
+  local m
+  if [ ! -f "$PORTS" ]; then
+    echo "error: $PORTS is missing: is apache2 installed?"
+    return 1
+  fi
+  for m in $(modules_off); do
+    a2enmod -q "$m" >/dev/null || { echo "error: a2enmod $m failed"; return 1; }
+    echo "  enabled Apache module $m"
+    web_restart=1
+  done
+}
+
+web_install() {
+  local extra=() rc=0
+  if [ "$web_restart" = 1 ]; then extra+=(--restart); fi
+  "$DIR/bin/site-hosting" apache install --port "${LISTEN##*:}" "${extra[@]}" || rc=$?
+  case $rc in
+    0) ;;
+    3) echo "warn: changed Apache settings were kept. Review individual files with $DIR/bin/site-hosting apache status --port ${LISTEN##*:}" ;;
+    *) echo "error: installing the Apache settings failed"; return 1 ;;
+  esac
+  [ -x /usr/bin/rrsync ] ||
+    echo "warn: /usr/bin/rrsync is missing, so every deploy key's gate refuses uploads: rsync 3.2.4 or newer ships it"
+}
+"""
+
+
+def web_step(listen: str = DEFAULT_LISTEN) -> Step:
+    """Apache's setup. ``listen`` (127.0.0.1:<port>) is where the edge sends the sites' requests."""
+    return Step("web", "Apache's port", "apache2 git rsync", f"LISTEN={shlex.quote(listen)}{SCRIPT}")

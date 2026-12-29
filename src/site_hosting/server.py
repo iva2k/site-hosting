@@ -1,56 +1,51 @@
 from __future__ import annotations
 
-import argparse
 import getpass
 import pydoc
 import secrets
 import shlex
 import subprocess
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
-from urllib.parse import urlparse
 
 from . import package_version
-from .edge_interview import ask_yes
-from .edge_render import APACHE_URL_DEFAULT, config_get, normalize_url
-from .edge_ssh import SshTools, repair_console_output, run_streaming_ssh
+from .ask import ask_yes
+from .session import Session
+from .ssh import repair_console_output, run_streaming_ssh
 
 # ---- the server step --------------------------------------------------------
 #
-# What a site-hosting server needs besides the edge (docs/server-setup.md,
-# "Once per server"): packages, Apache's modules and its port behind the edge,
-# and this repo in /opt/site-hosting, whose scripts run as root. "inspect"
+# What every server needs (docs/server-setup.md, "Once per server"): packages
+# and this repo in /opt/site-hosting, whose scripts run as root. A part adds
+# its own packages and setup with a Step. "inspect"
 # runs as the login user and changes nothing. "review" (git fetch and the
 # incoming diff) and "apply" run as root, through sudo. Every step checks
 # first, so a run on a server that is set up changes nothing.
 
 SITE_HOSTING_DIR = "/opt/site-hosting"
 SITE_HOSTING_REPO = "https://github.com/iva2k/site-hosting.git"
-# Where the edge sends the apache routes, and so where Apache listens. Port 880
-# is below 1024, so only root may bind it: on a higher port (8080 before) any
-# local account could listen while Apache is stopped, and the edge would hand
-# it every site's requests, under the sites' certificates.
+PACKAGES = "git python3 python3-yaml ca-certificates"
 
 
-def apache_listen(config: dict) -> str:
-    """The Listen the server step gives Apache: 127.0.0.1, on the port of the
-    edge config's apache.url, or of APACHE_URL_DEFAULT without one."""
-    url = normalize_url(str(config_get(config, "apache.url") or APACHE_URL_DEFAULT))
-    try:
-        port = urlparse(url).port
-    except ValueError:
-        port = None
-    return f"127.0.0.1:{port or urlparse(APACHE_URL_DEFAULT).port}"
+@dataclass(frozen=True)
+class Step:
+    """What a part adds to the server step.
+
+    ``script`` holds bash functions whose names start with ``name``:
+    _inspect and _installed print what the part would change, before and with
+    the installed command; _prepare runs before the checkout changes and
+    _install after it, both as root. They print the same status lines as the
+    script below.
+    """
+
+    name: str
+    title: str
+    packages: str
+    script: str
 
 
 SERVER_SCRIPT_BODY = r"""
-PACKAGES="apache2 git rsync python3 python3-yaml ca-certificates"
-MODULES="headers rewrite remoteip deflate expires"
-# LISTEN (127.0.0.1:<port>) comes from build_server_script, from the edge config.
-PORTS=/etc/apache2/ports.conf
-# A Listen on port 80 (with or without a protocol), which the edge (Traefik) takes.
-LISTEN80='^[[:space:]]*Listen[[:space:]]+([^[:space:]]*:)?80([[:space:]]+[[:alnum:]]+)?[[:space:]]*$'
-
 g() { git -c safe.directory="$DIR" -C "$DIR" "$@"; }
 
 missing_packages() {
@@ -62,22 +57,8 @@ missing_packages() {
   echo "${out# }"
 }
 
-modules_off() {
-  local m out=""
-  for m in $MODULES; do
-    [ -e "/etc/apache2/mods-enabled/$m.load" ] || out="$out $m"
-  done
-  echo "${out# }"
-}
-
-# The address of every Listen on $LISTEN's port in the files Apache reads.
-listens_on_port() {
-  cat -- "$PORTS" /etc/apache2/conf-enabled/*.conf /etc/apache2/sites-enabled/* 2>/dev/null |
-    sed -nE 's/^[[:space:]]*Listen[[:space:]]+([^[:space:]]+).*/\1/p' | grep -E "(^|:)${LISTEN##*:}\$"
-}
-
 inspect() {
-  local uid missing off onport files
+  local uid missing part
   uid=$(id -u)
   echo "set: uid=$uid"
   if [ "$uid" != 0 ]; then
@@ -94,27 +75,7 @@ inspect() {
   fi
   missing=$(missing_packages)
   if [ -n "$missing" ]; then echo "plan: install packages: $missing"; else echo "ok: packages: $PACKAGES"; fi
-  if [ ! -f "$PORTS" ]; then
-    echo "plan: once apache2 is in: enable modules $MODULES, and Listen $LISTEN in ports.conf instead of Listen 80"
-  else
-    off=$(modules_off)
-    if [ -n "$off" ]; then echo "plan: enable Apache modules: $off"; else echo "ok: Apache modules: $MODULES"; fi
-    onport=$(listens_on_port | tr '\n' ' ')
-    if [ -z "$onport" ]; then
-      echo "plan: ports.conf: add Listen $LISTEN, where the edge sends requests"
-    elif ! listens_on_port | grep -qxF "$LISTEN"; then
-      echo "warn: Apache listens on ${onport% }, which other hosts may reach; the edge needs only $LISTEN"
-    else
-      echo "ok: Apache listens on $LISTEN"
-    fi
-    if grep -qsE "$LISTEN80" "$PORTS"; then
-      echo "plan: ports.conf: comment out Listen 80, so the edge (Traefik) can take :80; vhosts on *:80 stop answering"
-    fi
-    files=$(grep -lsE "$LISTEN80" /etc/apache2/conf-enabled/*.conf /etc/apache2/sites-enabled/* | tr '\n' ' ')
-    [ -z "$files" ] || echo "warn: Listen 80 in ${files% }, which the edge needs: remove it by hand"
-    [ ! -e /etc/apache2/mods-enabled/ssl.load ] ||
-      echo "warn: mod_ssl is enabled, so Apache may hold :443, which the edge needs: sudo a2dismod ssl, if no site uses it"
-  fi
+  for part in $PARTS; do "${part}_inspect"; done
   inspect_repo
   if [ "$(readlink /usr/local/bin/site-hosting)" != "$DIR/bin/site-hosting" ]; then
     echo "plan: link /usr/local/bin/site-hosting to $DIR/bin/site-hosting"
@@ -122,7 +83,7 @@ inspect() {
 }
 
 inspect_repo() {
-  local owner mode head url up rc
+  local owner mode head url up part
   if [ ! -e "$DIR" ]; then
     echo "plan: clone $REPO at $REF into $DIR"
     return
@@ -153,16 +114,7 @@ inspect_repo() {
     return
   fi
   if [ -x "$DIR/bin/site-hosting" ]; then
-    rc=0
-    # Only Apache's plan knows if a kept vhost prevents the port change.
-    "$DIR/bin/site-hosting" apache status --port "${LISTEN##*:}" |
-      sed -nE 's/^Keeping (Listen 127[.]0[.]0[.]1:[0-9]+[.].*--remove-listen [0-9]+)$/warn: keeping \1/p'
-    rc=${PIPESTATUS[0]}
-    case $rc in
-      0) ;;
-      3) echo "warn: changed Apache settings stay as they are: review them with $DIR/bin/site-hosting apache status --port ${LISTEN##*:}" ;;
-      *) echo "plan: install missing Apache settings" ;;
-    esac
+    for part in $PARTS; do "${part}_installed"; done
   fi
   up=$(git ls-remote -- "$url" "refs/tags/$REF" "refs/heads/$REF" 2>/dev/null | cut -f1)
   if [[ $REF =~ ^[0-9a-f]{40}$ ]]; then up=$REF; fi
@@ -197,7 +149,7 @@ review() {
 }
 
 apply() {
-  local missing pkgs m restart=0 rc=0
+  local missing pkgs part
   exec </dev/null
   umask 022
   export DEBIAN_FRONTEND=noninteractive
@@ -210,15 +162,7 @@ apply() {
       return 1
     fi
   fi
-  if [ ! -f "$PORTS" ]; then
-    echo "error: $PORTS is missing: is apache2 installed?"
-    return 1
-  fi
-  for m in $(modules_off); do
-    a2enmod -q "$m" >/dev/null || { echo "error: a2enmod $m failed"; return 1; }
-    echo "  enabled Apache module $m"
-    restart=1
-  done
+  for part in $PARTS; do "${part}_prepare" || return 1; done
   if [ ! -e "$DIR" ]; then
     git clone --no-checkout --quiet -- "$REPO" "$DIR" || return 1
     g checkout --detach --quiet "$REF" || g checkout --detach --quiet "origin/$REF" || return 1
@@ -227,20 +171,11 @@ apply() {
     g checkout --detach --quiet "$TARGET" || { echo "error: checkout in $DIR failed"; return 1; }
     echo "  updated $DIR"
   fi
-  extra=()
-  if [ "$restart" = 1 ]; then extra+=(--restart); fi
-  "$DIR/bin/site-hosting" apache install --port "${LISTEN##*:}" "${extra[@]}" || rc=$?
-  case $rc in
-    0) ;;
-    3) echo "warn: changed Apache settings were kept. Review individual files with $DIR/bin/site-hosting apache status --port ${LISTEN##*:}" ;;
-    *) echo "error: installing the Apache settings failed"; return 1 ;;
-  esac
+  for part in $PARTS; do "${part}_install" || return 1; done
   echo "  $DIR at $(g log -1 --format='%h %s')"
   if [ "$(readlink /usr/local/bin/site-hosting)" != "$DIR/bin/site-hosting" ]; then
     ln -sT "$DIR/bin/site-hosting" /usr/local/bin/site-hosting || return 1
   fi
-  [ -x /usr/bin/rrsync ] ||
-    echo "warn: /usr/bin/rrsync is missing, so every deploy key's gate refuses uploads: rsync 3.2.4 or newer ships it"
   return 0
 }
 """
@@ -251,7 +186,7 @@ def build_server_script(
     *,
     target: str = "",
     sudo_password: str | None = None,
-    listen: str = "",
+    steps: Sequence[Step] = (),
     server_ref: str | None = None,
     directory: str = SITE_HOSTING_DIR,
 ) -> str:
@@ -261,17 +196,20 @@ def build_server_script(
     to ``sudo bash -c``, with the password on sudo's stdin when sudo asks for
     one, or run them directly when the login user is root. ``target`` is the
     release commit the operator was shown: apply checks it out and goes no
-    further. ``listen`` is Apache's Listen (apache_listen of the edge config).
+    further. ``steps`` are the parts that this server runs.
     """
+    packages = " ".join(dict.fromkeys(" ".join([*(step.packages for step in steps), PACKAGES]).split()))
     body = "\n".join(
         [
             "set -u",
-            f"LISTEN={shlex.quote(listen or apache_listen({}))}",
+            f"PACKAGES={shlex.quote(packages)}",
+            f"PARTS={shlex.quote(' '.join(step.name for step in steps))}",
             f"DIR={shlex.quote(directory)}",
             f"REPO={shlex.quote(SITE_HOSTING_REPO)}",
             f"TARGET={shlex.quote(target)}",
             f"REF={shlex.quote(server_ref or 'v' + package_version())}",
             f"ALLOW_BACK={int(bool(server_ref))}",
+            *(step.script for step in steps),
             SERVER_SCRIPT_BODY,
             mode,
         ]
@@ -354,28 +292,26 @@ def print_server_lines(report: ServerReport) -> None:
 
 
 def server_step(
-    args: argparse.Namespace,
-    tools: SshTools,
-    ssh_prefix: list[str],
-    sshopts: list[str],
-    sudo_password: str | None,
-) -> tuple[int, str | None]:
-    """Bring the server's site-hosting side up to date; return (exit code, sudo password).
+    login: Session,
+    steps: Sequence[Step] = (),
+    *,
+    directory: str = SITE_HOSTING_DIR,
+    server_ref: str | None = None,
+) -> int:
+    """Bring the server up to date for its parts; return the exit code.
 
     Inspects as the login user; with nothing to do, that's all, and no sudo
     password is asked. Otherwise it shows what it would change and, for an
-    update of /opt/site-hosting, the incoming commits with their diff, then
+    update of the checkout, the incoming commits with their diff, then
     applies everything as root once the operator says yes. Declining leaves
     the server as it is and returns 0, so the edge deploy goes on.
     """
-    directory = args.inventory.server["directory"] if getattr(args, "inventory", None) else SITE_HOSTING_DIR
-    print(f"\n=== Server: packages, Apache's port, {directory} ===")
-    cmd = [*ssh_prefix, tools.ssh, *sshopts, args.ssh_target, "bash", "-s"]
+    titles = ", ".join(["packages", *(step.title for step in steps), directory])
+    print(f"\n=== Server: {titles} ===")
+    cmd = [*login.prefix, login.tools.ssh, *login.options, login.target, "bash", "-s"]
     rc, out = run_captured_ssh(
         cmd,
-        build_server_script(
-            "inspect", directory=directory, server_ref=args.server_ref, listen=getattr(args, "apache_listen", "")
-        ),
+        build_server_script("inspect", directory=directory, server_ref=server_ref, steps=steps),
         timeout=120,
     )
     report = parse_server_report(out)
@@ -383,25 +319,25 @@ def server_step(
         print(f"  Couldn't inspect the server (exit {rc}):", file=sys.stderr)
         for line in report.other or out.splitlines():
             print(f"    {line}", file=sys.stderr)
-        return 1, sudo_password
+        return 1
     print_server_lines(report)
     if any(kind == "error" for kind, _ in report.lines):
         print("\n  Fix the FAIL lines above, or pass --no-server to deploy the edge alone.", file=sys.stderr)
-        return 1, sudo_password
+        return 1
     todo = [msg for kind, msg in report.lines if kind == "plan"]
     if not todo:
         print("  Nothing to do.")
-        return 0, sudo_password
+        return 0
 
-    if report.values["uid"] != "0" and report.values.get("sudo") != "nopass" and not sudo_password:
+    if report.values["uid"] != "0" and report.values.get("sudo") != "nopass" and not login.sudo_password:
         # getpass asks on the terminal itself, so stdin may hold the inventory (--sites -).
         try:
-            sudo_password = getpass.getpass(f"\n  sudo password for {args.ssh_target}: ")
+            login.sudo_password = getpass.getpass(f"\n  sudo password for {login.target}: ")
         except (EOFError, KeyboardInterrupt):
-            sudo_password = None
-        if not sudo_password:
+            login.sudo_password = None
+        if not login.sudo_password:
             print("\n  No sudo password: server left as it is.", file=sys.stderr)
-            return 1, None
+            return 1
 
     upstream = report.values.get("upstream", "")
     if upstream:
@@ -410,10 +346,10 @@ def server_step(
             build_server_script(
                 "review",
                 target=upstream,
-                sudo_password=sudo_password,
+                sudo_password=login.sudo_password,
                 directory=directory,
-                server_ref=args.server_ref,
-                listen=getattr(args, "apache_listen", ""),
+                server_ref=server_ref,
+                steps=steps,
             ),
         )
         review = parse_server_report(out)
@@ -423,7 +359,7 @@ def server_step(
                 print(f"    {kind}: {msg}", file=sys.stderr)
             for line in review.other:
                 print(f"    {line}", file=sys.stderr)
-            return 1, sudo_password
+            return 1
         count = review.values.get("count", "?")
         print(
             f"\n  The update brings {count} commit(s) to {directory}, whose scripts run as root."
@@ -437,23 +373,23 @@ def server_step(
         for msg in todo:
             print(f"    - {msg}")
 
-    if not ask_yes(f"\nApply these changes on {args.ssh_target}?", default=False):
+    if not ask_yes(f"\nApply these changes on {login.target}?", default=False):
         print("  Server left as it is.")
-        return 0, sudo_password
+        return 0
     print()
     rc = run_streaming_ssh(
         cmd,
         build_server_script(
             "apply",
             target=upstream,
-            sudo_password=sudo_password,
+            sudo_password=login.sudo_password,
             directory=directory,
-            server_ref=args.server_ref,
-            listen=getattr(args, "apache_listen", ""),
+            server_ref=server_ref,
+            steps=steps,
         ),
     )
     if rc != 0:
         print(f"\n  The server step failed (exit {rc}): see the lines above.", file=sys.stderr)
-        return 1, sudo_password
+        return 1
     print("  Server step done.")
-    return 0, sudo_password
+    return 0
