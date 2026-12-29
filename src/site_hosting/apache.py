@@ -317,6 +317,8 @@ def install(options, record=None):
                 print(f"Ignoring --page: {PARK} is kept. To write {PAGE} anyway: {replacing(options, PAGE)}")
             continue
         if path == PORTS and keep_port:
+            if PORTS.read_text() != text:
+                print(f"Keeping {PORTS}, since the kept {PARK.name} is on another port than {options.port}")
             continue
         if path.is_symlink():
             raise ValueError(f"refusing to replace symlink {path}")
@@ -373,7 +375,10 @@ def install(options, record=None):
             if path == PARK:
                 custom_vhost = True
                 proposed.parking = previous
-                keep_port = options.port not in set(vhost_ports(old))
+                # The edge takes port 80, and a vhost without a number serves every port: neither says
+                # that Apache belongs on another port than the one asked for.
+                other = set(vhost_ports(old)) - {80}
+                keep_port = bool(other) and options.port not in other and PORTS.name not in selected
                 if keep_port and record:
                     proposed.port = record.port
     link = LINK.resolve() != PARK

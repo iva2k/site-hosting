@@ -355,6 +355,27 @@ class Status(unittest.TestCase):
             self.assertEqual(cli.main(), 0)
         self.assertEqual(apache.PAGE.read_bytes(), page.read_bytes())
 
+    def test_ports_with_operator_vhost(self):
+        for address, reinstall, converted in (
+            ("*", None, True),
+            ("*:*", None, True),
+            ("*:80", None, True),
+            ("*:80 *:880", None, True),
+            ("*:8880", None, False),
+            ("*:80 *:8880", None, False),
+            ("*:8880", ["ports.conf"], True),
+        ):
+            with self.subTest(address=address, reinstall=reinstall):
+                apache.RECORD.unlink(missing_ok=True)
+                vhost = f"<VirtualHost {address}>\n</VirtualHost>\n"
+                apache.PARK.write_text(vhost)
+                apache.PORTS.write_text("Listen 80\n")
+                self.assertEqual(self.install(port=880, reinstall=reinstall), apache.KEPT)
+                self.assertEqual(apache.PARK.read_text(), vhost)
+                self.assertEqual("\nListen 127.0.0.1:880\n" in apache.PORTS.read_text(), converted)
+                self.assertEqual("\nListen 80\n" in "\n" + apache.PORTS.read_text(), not converted)
+                self.assertEqual(f"Keeping {apache.PORTS}" in self.log.getvalue(), not converted)
+
     def test_default_vhost_follows_ports(self):
         default = self.root / "sites-enabled/000-default.conf"
         target = self.root / "sites-available/000-default.conf"
