@@ -10,7 +10,7 @@ import sys
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-from . import interactive, package_version
+from . import package_version
 from .edge_interview import ask_yes
 from .edge_render import APACHE_URL_DEFAULT, config_get, normalize_url
 from .edge_ssh import SshTools, repair_console_output, run_streaming_ssh
@@ -391,9 +391,7 @@ def server_step(
         return 0, sudo_password
 
     if report.values["uid"] != "0" and report.values.get("sudo") != "nopass" and not sudo_password:
-        if not interactive():
-            print("  A terminal is required for the sudo password.", file=sys.stderr)
-            return 1, None
+        # getpass asks on the terminal itself, so stdin may hold the inventory (--sites -).
         try:
             sudo_password = getpass.getpass(f"\n  sudo password for {args.ssh_target}: ")
         except (EOFError, KeyboardInterrupt):
