@@ -10,6 +10,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -152,7 +153,7 @@ def settings(port, page, record=None):
     CustomLog ${{APACHE_LOG_DIR}}/parking.log "%t %{{Host}}i"
 </VirtualHost>
 """,
-        PAGE: (page or resource("apache/parking.html")).read_text("utf-8"),
+        PAGE: (page or resource("apache/parking.html")).read_bytes().decode(),
         PAGE.with_name("robots.txt"): "User-agent: *\nDisallow: /\n",
     }
 
@@ -206,11 +207,11 @@ def install(options, record=None):
             continue
         if path == PAGE and old is not None and not managed and not options.page and path.name not in selected:
             continue  # the operator's own parking page
-        print(
-            "".join(
-                difflib.unified_diff((old or "").splitlines(True), text.splitlines(True), str(path), "proposed")
-            )
+        diff = "".join(
+            difflib.unified_diff((old or "").splitlines(True), text.splitlines(True), str(path), "proposed")
         )
+        encoding = sys.stdout.encoding or "utf-8"
+        print(diff.encode(encoding, "backslashreplace").decode(encoding))
         if (
             old is None
             or replace_all

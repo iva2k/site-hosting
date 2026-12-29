@@ -190,6 +190,17 @@ bin/site-hosting apache install
 bin/site-hosting apache status
 bin/site-hosting apache test --config "$parked"
 
+# Latin-1 stdout must not limit the bytes installed from a UTF-8 page.
+printf 'Here\342\200\231s a page\r\n' >/tmp/custom.html
+code=0
+PYTHONIOENCODING=latin-1:strict python3 bin/site-hosting apache status --page /tmp/custom.html >/tmp/plan || code=$?
+[[ $code == 1 ]]
+grep -F 'Here\u2019s a page' /tmp/plan
+PYTHONIOENCODING=latin-1:strict python3 bin/site-hosting apache install --page /tmp/custom.html >/tmp/plan
+grep -F 'Here\u2019s a page' /tmp/plan
+cmp /tmp/custom.html "$root/index.html"
+bin/site-hosting apache install --reinstall index.html
+
 # A failed configtest restores the files and leaves the port record alone.
 cp "$record" /tmp/record
 cp "$ports" /tmp/ports

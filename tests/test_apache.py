@@ -183,9 +183,9 @@ class Status(unittest.TestCase):
         apache.PORTS.write_text("Listen 80\n")
         self.assertEqual(self.install(), 0)
 
-    def status(self, page=None, stock=False, reinstall=None, action="status", port=None):
+    def status(self, page=None, stock=False, reinstall=None, action="status", port=None, output=None):
         options = argparse.Namespace(port=port, page=page, reinstall=reinstall, action=action, restart=False)
-        self.log = io.StringIO()
+        self.log = output or io.StringIO()
         with contextlib.redirect_stdout(self.log), patch.object(apache, "stock", lambda path: stock):
             return apache.manage(options)
 
@@ -364,6 +364,16 @@ class Status(unittest.TestCase):
         apache.STATUS.write_text("changed")
         self.assertEqual(self.status(), apache.KEPT)
         self.assertEqual(self.status(stock=True), 1)
+
+    def test_latin1_output(self):
+        page = self.root / "page.html"
+        page.write_bytes("Here\u2019s caf\u00e9\r\n".encode())
+        for command, code in ((self.status, 1), (self.install, 0)):
+            output = io.BytesIO()
+            with io.TextIOWrapper(output, encoding="latin-1", write_through=True) as log:
+                self.assertEqual(command(page=page, output=log), code)
+                self.assertIn(b"Here\\u2019s caf\xe9", output.getvalue())
+        self.assertEqual(apache.PAGE.read_bytes(), page.read_bytes())
 
     def test_parking_page(self):
         self.assertEqual(apache.PAGE.read_bytes(), Path("apache/parking.html").read_bytes())
