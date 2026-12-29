@@ -232,7 +232,7 @@ def old_listeners(port, ports):
 
 def settings(port, parking, remove_listen=None):
     ports = PORTS.read_text()
-    ports = re.sub(r"(?im)^(\s*Listen\s+(?:\S+:)?80(?:\s+http)?[ \t]*)$", r"# \1", ports)
+    ports = re.sub(r"(?im)^([ \t]*Listen[ \t]+(?:\S+:)?80(?:[ \t]+http)?[ \t]*)$", r"# \1", ports)
     if remove_listen is not None:
         ports, removed = re.subn("^" + re.escape(listener(remove_listen)), "", ports, count=1, flags=re.M)
         if not removed:

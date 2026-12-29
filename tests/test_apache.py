@@ -837,6 +837,14 @@ class Status(unittest.TestCase):
         self.assertEqual(self.install(page=custom), 0)
         self.assertEqual(apache.PAGE.read_text(), "My own page")
 
+    def test_blank_line_before_the_default_listener(self):
+        # As in the distribution's own file. The comment sign belongs on the directive.
+        for line in ("Listen 80", "  Listen\t80 http", "Listen 0.0.0.0:80"):
+            apache.PORTS.write_text(f"# text\n\n{line}\n\nListen 127.0.0.1:880\n")
+            self.assertEqual(
+                apache.settings(880, None)[apache.PORTS], f"# text\n\n# {line}\n\nListen 127.0.0.1:880\n"
+            )
+
     def test_listener_elsewhere(self):
         (self.root / "conf-enabled/port.conf").write_text("Listen 127.0.0.1:880\n")
         apache.PORTS.write_text("Listen 80\n")
