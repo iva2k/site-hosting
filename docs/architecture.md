@@ -1,6 +1,8 @@
 # Architecture
 
-Status: proposed on 2026-12-29 for [#097]. The code doesn't follow it yet: [#103] to [#105] bring it in.
+Status: decided on 2026-12-29 ([#097]). [#103] to [#105] bring in the core, the parts edge and web, and the inventory
+with several servers. The mail part and its fields come with [#098], and `address` and `port` of a web server with [#100].
+Until then the inventory refuses them as unknown.
 
 A domain usually needs a website and mail, often on different servers. The package has three parts, and each server
 installs only the ones it needs and holds only their secrets.
