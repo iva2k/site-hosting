@@ -72,10 +72,13 @@ def run() -> int:
     for name in ("install", "status", "test"):
         action = actions.add_parser(name, help=name + " Apache settings")
         action.add_argument("--port", type=int, help="Apache port (default: installed port, else 880)")
-        action.add_argument(
-            "--config", default=DEFAULT, help="inventory that test needs, or - for stdin (default: %(default)s)"
-        )
-        action.add_argument("--page", type=Path, help="custom parking page, one self-contained HTML file")
+        if name == "test":
+            action.add_argument("--config", default=DEFAULT, help="inventory file or - (default: %(default)s)")
+            continue
+        action.add_argument("--config", help="apply parking choices from an inventory file or - for stdin")
+        pages = action.add_mutually_exclusive_group()
+        pages.add_argument("--page", type=Path, help="one self-contained HTML file without an inventory")
+        pages.add_argument("--pages", type=Path, metavar="DIR", help="directory of NAME.html files for --config")
         action.add_argument(
             "--reinstall",
             nargs="*",

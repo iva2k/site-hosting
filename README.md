@@ -29,6 +29,9 @@ The list belongs to whoever runs `site-hosting`: write it by hand, or generate i
 each command that needs it. A command never guesses names, so `site-hosting apache test` stops without a list.
 `server.host` is the SSH host GitHub reaches. `ssh` selects a workstation alias.
 Use `alias_of` for redirects and `www: false` for a single hostname.
+For parked names, set `server.parking` for the fallback or `parking` on an individual primary domain
+without a site. Aliases use their primary domain's choice. See [Parking pages](docs/server-setup.md#parking-pages)
+for the HTML files and installation commands.
 For the edge, keep `--config` for the edge settings and add `--sites FILE` to supply
 Apache domains from the inventory. Without a list the edge still reads `apache.domains`.
 

@@ -226,6 +226,54 @@ sleep 1
 bin/site-hosting apache status
 bin/site-hosting apache test --config "$parked"
 
+# Fixed vhost names select the pages, including aliases. Test the edge server's install again
+# without the client's files, then reset the choices and remove the unused page.
+cat >/tmp/choices.yaml <<'YAML'
+server: {host: server, parking: welcome}
+domains:
+  - {name: reserved.test}
+  - {name: special.test, parking: soon}
+  - {name: alias.test, alias_of: special.test}
+YAML
+mkdir /tmp/pages
+echo welcome >/tmp/pages/welcome.html
+code=0
+bin/site-hosting apache install --config /tmp/choices.yaml --pages /tmp/pages || code=$?
+[[ $code == 2 ]]
+cmp apache/parking.html "$root/index.html"
+echo soon >/tmp/pages/soon.html
+bin/site-hosting apache install --config - --pages /tmp/pages </tmp/choices.yaml
+mv /tmp/pages /tmp/client-pages
+git init -q /tmp/edge-server
+git -C /tmp/edge-server -c user.name=Test -c user.email=test@example.test commit -qm fixture --allow-empty
+ln -s /repo/bin /tmp/edge-server/bin
+PYTHONPATH=src python3 -c 'from site_hosting.edge_server import build_server_script
+print(build_server_script("apply", directory="/tmp/edge-server"))' | bash
+sleep 1
+bin/site-hosting apache test --config /tmp/choices.yaml
+for host in special.test www.special.test alias.test www.alias.test reserved.test unknown.test; do
+  case $host in
+    *special.test|*alias.test) page=soon ;;
+    *) page=welcome ;;
+  esac
+  curl -fsS -H "Host: $host" -D /tmp/headers http://127.0.0.1:880/path >/tmp/answer
+  cmp "/tmp/client-pages/$page.html" /tmp/answer
+  grep -qi "^X-Site-Hosting-Parking: page=$page" /tmp/headers
+  grep -qi '^Cache-Control: no-store' /tmp/headers
+  grep -qi '^X-Robots-Tag: noindex' /tmp/headers
+done
+curl -sS -H 'Host: ../x' http://127.0.0.1:880/ >/tmp/answer
+if grep -Fxq soon /tmp/answer; then exit 1; fi
+code=0
+bin/site-hosting apache test --config "$parked" >/tmp/plan || code=$?
+[[ $code == 1 ]]
+grep -F "parking header 'page=welcome', expected '1'" /tmp/plan
+bin/site-hosting apache install --config "$parked"
+sleep 1
+[[ ! -e $root/parking-soon.html ]]
+cmp apache/parking.html "$root/index.html"
+bin/site-hosting apache test --config "$parked"
+
 # Keeping an unconverted ports.conf keeps the default vhost.
 default=/etc/apache2/sites-enabled/000-default.conf
 cp "$ports" /tmp/ports.conf

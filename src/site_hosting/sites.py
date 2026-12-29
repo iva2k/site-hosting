@@ -11,6 +11,7 @@ import yaml
 
 DEFAULT = "/etc/site-hosting/sites.yaml"
 DOMAIN = r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
+PAGE_NAME = r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}"
 SSH_NAME = r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*"
 
 
@@ -57,6 +58,7 @@ class Domain:
     alias_of: str | None
     tls_mode: str | None
     dns_provider: str | None
+    parking: str | None = None
 
     @property
     def names(self):
@@ -84,6 +86,16 @@ class Inventory:
     def group(self, domain):
         return [domain] + [d for d in self.domains.values() if d.alias_of == domain.name]
 
+    def parking(self) -> dict[str, str]:
+        """The fallback (*) and only the names that override it, including aliases."""
+        default = self.server.get("parking")
+        pages = {"*": default} if default else {}
+        for domain in self.domains.values():
+            page = self.primary(domain.name).parking
+            if page and page != default:
+                pages.update(dict.fromkeys(domain.names, page))
+        return pages
+
     def selected(self, names):
         seen = set()
         for name in names or self.domains:
@@ -104,7 +116,9 @@ def parse(raw: str) -> Inventory:
     server = data["server"]
     if not isinstance(server, Fields):
         data.fail("server")
-    server.validate("host ssh directory edge_dir", "host")
+    server.validate("host ssh directory edge_dir parking", "host")
+    if "parking" in server and not re.fullmatch(PAGE_NAME, server["parking"]):
+        server.fail("parking", "expected a plain page name")
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*", server["host"]):
         server.fail("host")
     server.setdefault("ssh", server["host"])
@@ -121,7 +135,12 @@ def parse(raw: str) -> Inventory:
     for row in data["domains"]:
         if not isinstance(row, Fields):
             data.fail("domains", "expected a mapping per domain")
-        row.validate("name www site tls_mode dns_provider alias_of", "name")
+        row.validate("name www site tls_mode dns_provider alias_of parking", "name")
+        if "parking" in row:
+            if "site" in row or "alias_of" in row:
+                row.fail("parking", "only a primary domain without a site can choose a page")
+            if not re.fullmatch(PAGE_NAME, row["parking"]):
+                row.fail("parking", "expected a plain page name")
         if not re.fullmatch(DOMAIN, row["name"]):
             row.fail("name", "malformed domain")
         if not isinstance(row.get("www", True), bool):
@@ -151,6 +170,7 @@ def parse(raw: str) -> Inventory:
             row.get("alias_of"),
             row.get("tls_mode"),
             row.get("dns_provider"),
+            row.get("parking"),
         )
         if used.intersection(d.names):
             row.fail("name", "duplicate hostname")

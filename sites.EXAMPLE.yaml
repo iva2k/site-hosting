@@ -3,6 +3,7 @@ server:
   ssh: example
   directory: /opt/site-hosting
   edge_dir: ~/site-edge
+  # parking: welcome  # welcome.html for unknown and parked names
 domains:
   - name: example.com
     tls_mode: http-01
@@ -21,3 +22,7 @@ domains:
       name: Blog
       repo: example/blog
       conf_command: sudo /usr/local/bin/install-blog
+  - name: reserved.example.com
+    # parking: soon  # soon.html overrides the server choice for this domain and its aliases
+  - name: waiting.example.com
+    alias_of: reserved.example.com

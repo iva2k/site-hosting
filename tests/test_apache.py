@@ -48,9 +48,12 @@ ServerRoot: "/etc/apache2"
     def test_empty_config_is_not_the_default(self):
         # A client's unset variable must not test the server's own list instead.
         with patch.object(apache, "DEFAULT", "tests/sites.yaml"):
-            self.assertIn("unassigned.invalid", apache.names(argparse.Namespace(config=apache.DEFAULT)))
+            self.assertIn(
+                "unassigned.invalid",
+                apache.names(apache.inventory_for_test(argparse.Namespace(config=apache.DEFAULT))),
+            )
             with self.assertRaises(OSError):
-                apache.names(argparse.Namespace(config=""))
+                apache.inventory_for_test(argparse.Namespace(config=""))
 
     def test_apache2ctl_outside_path(self):
         with patch.object(apache.shutil, "which", return_value=None):
@@ -108,6 +111,18 @@ ServerRoot: "/etc/apache2"
                 + ["Warning: Apache has a vhost for forgotten.test, which is not in the inventory"],
             ),
         )
+
+    def test_choice_in_parking_header(self):
+        domains = """ - {name: example.test, parking: soon}
+ - {name: alias.test, alias_of: example.test, www: false}
+"""
+        parked = (200, {"X-Site-Hosting-Parking": "page=soon"})
+        answers = dict.fromkeys(("example.test", "www.example.test", "alias.test"), parked)
+        self.assertEqual(self.run_test(answers, domains)[0], 0)
+        answers.pop("alias.test")
+        code, lines = self.run_test(answers, domains)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines[-1], "alias.test FAILED / parking header '1', expected 'page=soon'")
 
     def test_wrong_answers(self):
         parked = {"X-Site-Hosting-Parking": "1"}
@@ -183,8 +198,20 @@ class Status(unittest.TestCase):
         apache.PORTS.write_text("Listen 80\n")
         self.assertEqual(self.install(), 0)
 
-    def status(self, page=None, stock=False, reinstall=None, action="status", port=None, output=None):
-        options = argparse.Namespace(port=port, page=page, reinstall=reinstall, action=action, restart=False)
+    def status(
+        self,
+        page=None,
+        stock=False,
+        reinstall=None,
+        action="status",
+        port=None,
+        output=None,
+        config=None,
+        pages=None,
+    ):
+        options = argparse.Namespace(
+            port=port, page=page, reinstall=reinstall, action=action, restart=False, config=config, pages=pages
+        )
         self.log = output or io.StringIO()
         with contextlib.redirect_stdout(self.log), patch.object(apache, "stock", lambda path: stock):
             return apache.manage(options)
@@ -365,6 +392,81 @@ class Status(unittest.TestCase):
         self.assertEqual(self.status(), apache.KEPT)
         self.assertEqual(self.status(stock=True), 1)
 
+    def test_inventory_parking(self):
+        config = self.root / "sites.yaml"
+        default = self.root / "fallback.html"
+        other = self.root / "soon.html"
+        named = apache.PAGE.with_name("parking-soon.html")
+        config.write_text(
+            "server: {host: server, parking: fallback}\ndomains:\n"
+            " - {name: special.test, parking: soon}\n - {name: alias.test, alias_of: special.test}\n"
+        )
+        args = dict(config=str(config), pages=self.root)
+        default.write_text("the default")
+        with self.assertRaisesRegex(FileNotFoundError, "soon.html"):
+            self.install(**args)
+        self.assertFalse(named.exists())
+        other.write_text("coming soon")
+        self.assertEqual(self.status(**args), 1)
+        self.assertIn("page=soon", self.log.getvalue())
+        self.assertFalse(named.exists())
+        self.assertEqual(self.install(**args), 0)
+        self.assertEqual(self.status(**args), 0)
+        self.assertEqual(apache.PAGE.read_text(), "the default")
+        self.assertEqual(named.read_text(), "coming soon")
+        for name in ("special.test", "alias.test", "www.alias.test", "www.special.test"):
+            self.assertIn(" " + name + "\n", apache.PARK.read_text())
+        other.unlink()
+        default.unlink()
+        before = apache.RECORD.read_bytes()
+        self.assertEqual(self.install(port=880), 0)
+        self.assertEqual(apache.RECORD.read_bytes(), before)
+        self.assertEqual(self.install(port=8880), 0)
+        self.assertEqual(apache.PARK.read_text().count("<VirtualHost *:8880>"), 2)
+        self.assertEqual(named.read_text(), "coming soon")
+        with self.assertRaisesRegex(ValueError, "--page"):
+            self.install(page=other)
+        config.write_text("server: {host: server}\ndomains: [{name: special.test}]")
+        self.assertEqual(self.status(config=str(config)), 1)
+        self.assertIn("-coming soon", self.log.getvalue())
+        before = apache.RECORD.read_bytes()
+        with (
+            patch.object(apache.os, "geteuid", return_value=0, create=True),
+            patch.object(apache.subprocess, "run", side_effect=OSError("configtest")),
+            self.assertRaisesRegex(OSError, "configtest"),
+        ):
+            self.status(action="install", config=str(config))
+        self.assertEqual(apache.RECORD.read_bytes(), before)
+        self.assertEqual(named.read_text(), "coming soon")
+        self.assertEqual(self.install(config=str(config)), 0)
+        self.assertFalse(named.exists())
+        self.assertEqual(apache.PAGE.read_bytes(), Path("apache/parking.html").read_bytes())
+        self.assertEqual(apache.read_record().parking, {})
+
+    def test_page_sources(self):
+        config = self.root / "sites.yaml"
+        config.write_text("server: {host: server}\ndomains: [{name: special.test, parking: soon}]")
+        with self.assertRaisesRegex(ValueError, "--config"):
+            self.install(pages=self.root)
+        with self.assertRaisesRegex(ValueError, "--pages"):
+            self.install(config=str(config))
+        with self.assertRaisesRegex(ValueError, "--page"):
+            self.install(config=str(config), page=self.root / "other.html")
+        source = self.root / "soon.html"
+        source.write_text("soon")
+        self.assertEqual(self.install(config=str(config), pages=self.root), 0)
+        self.assertEqual(apache.PAGE.read_bytes(), Path("apache/parking.html").read_bytes())
+        self.assertIn('Parking "1"', apache.PARK.read_text())
+        named = apache.PAGE.with_name("parking-soon.html")
+        named.write_text("edited")
+        self.assertEqual(self.install(config=str(config), pages=self.root), apache.KEPT)
+        self.assertEqual(named.read_text(), "edited")
+        named.unlink()
+        with self.assertRaisesRegex(ValueError, "missing recorded"):
+            self.install()
+        self.assertEqual(self.install(config=str(config), pages=self.root), 0)
+        self.assertEqual(named.read_text(), "soon")
+
     def test_latin1_output(self):
         page = self.root / "page.html"
         page.write_bytes("Here\u2019s caf\u00e9\r\n".encode())
@@ -379,7 +481,8 @@ class Status(unittest.TestCase):
         self.assertEqual(apache.PAGE.read_bytes(), Path("apache/parking.html").read_bytes())
         custom = self.root / "custom.html"
         custom.write_text("My own page")
-        self.assertEqual(apache.settings(880, custom)[apache.PAGE], "My own page")
+        self.assertEqual(self.install(page=custom), 0)
+        self.assertEqual(apache.PAGE.read_text(), "My own page")
 
     def test_listener_elsewhere(self):
         (self.root / "conf-enabled/port.conf").write_text("Listen 127.0.0.1:880\n")
