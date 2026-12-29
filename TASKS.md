@@ -256,7 +256,7 @@ State on 2026-12-29: the edge deploy also sets up Apache (`edge_server.py`), the
 
 ## Todo
 
-### [Sprint16 2026-1229] The mail part
+### [Sprint16 2026-1229] [TO_REVIEW 106] The mail part
 
 A client that runs a docker-mailserver hub with tools of its own brings them in. The design is [#097]'s. One release at the end holds everything a client needs to switch its hub and turn on its domains' mail names, so it has to change over only once.
 
