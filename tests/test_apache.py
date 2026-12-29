@@ -1,12 +1,13 @@
 import argparse
 import contextlib
 import io
+import shlex
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from site_hosting import apache
+from site_hosting import apache, cli
 
 
 class ApacheTest(unittest.TestCase):
@@ -276,6 +277,26 @@ class Status(unittest.TestCase):
         self.assertNotIn("Ignoring --page", self.log.getvalue())
         self.assertEqual(apache.PAGE.read_text(), "new")
         self.assertEqual(apache.PARK.read_text(), "operator vhost")
+
+    def test_vhost_hint_installs_missing_custom_page(self):
+        apache.PARK.write_text("operator vhost")
+        apache.PAGE.unlink()
+        page = self.root / "my page.html"
+        page.write_text("from the client")
+        with patch.object(apache, "check_parking"):
+            self.assertEqual(self.status(page=page), apache.KEPT)
+        hint = next(line for line in self.log.getvalue().splitlines() if "after a review:" in line)
+        command = shlex.split(hint.split("after a review: ")[1])
+        self.assertEqual(command[:4], ["sudo", "site-hosting", "apache", "install"])
+        with (
+            patch("sys.argv", command[1:]),
+            patch.object(apache.os, "geteuid", return_value=0, create=True),
+            patch.object(apache.subprocess, "run"),
+            patch.object(cli, "version_label", return_value="test"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(cli.main(), 0)
+        self.assertEqual(apache.PAGE.read_bytes(), page.read_bytes())
 
     def test_default_vhost_follows_ports(self):
         default = self.root / "sites-enabled/000-default.conf"
