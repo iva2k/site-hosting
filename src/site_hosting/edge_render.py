@@ -740,3 +740,18 @@ def render_routes(
         .replace("  # __APACHE_FALLBACK_MIDDLEWARE__", fb_mw)
     )
     return rendered, all_resolvers
+
+
+def apache_listen(config: dict) -> str:
+    """Where the edge sends the apache routes, and so where Apache listens: 127.0.0.1, on the port of the
+    config's apache.url, or of APACHE_URL_DEFAULT without one.
+
+    Port 880 is below 1024, so only root may bind it: on a higher port (8080 before) any local account could
+    listen while Apache is stopped, and the edge would hand it every site's requests, under the sites'
+    certificates."""
+    url = normalize_url(str(config_get(config, "apache.url") or APACHE_URL_DEFAULT))
+    try:
+        port = urlparse(url).port
+    except ValueError:
+        port = None
+    return f"127.0.0.1:{port or urlparse(APACHE_URL_DEFAULT).port}"

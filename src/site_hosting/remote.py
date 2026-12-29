@@ -50,11 +50,13 @@ def remote(options, inventory):
     for name in ("shared", "public", "json"):
         if getattr(options, name, False):
             args.append("--" + name)
+    name = inventory.named(options.server)
+    server = inventory.servers[name]
+    if not inventory.single and "web" in server["parts"]:
+        args += ["--as", name]
     data = base64.b64encode(inventory.raw.encode()).decode()
     script = SCRIPT if tty else "export SITE_HOSTING_BATCH=1\n" + SCRIPT
-    command = shlex.join(
-        ["bash", "-c", script, "site-hosting", data, inventory.server["directory"], version_label(), *args]
-    )
+    command = shlex.join(["bash", "-c", script, "site-hosting", data, server["directory"], version_label(), *args])
     result = subprocess.run(["ssh", *flags, options.server, command], stdin=None if tty else subprocess.DEVNULL)
     if result.returncode == 255:
         print("SSH connection failed", file=sys.stderr)

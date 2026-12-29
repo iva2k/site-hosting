@@ -58,21 +58,6 @@ def optional_prompt(label: str) -> str | None:
     return raw or None
 
 
-def confirm(label: str) -> bool:
-    """Read a y/N answer from stdin; default is No."""
-    return input(f"\n{label} [y/N] ").strip().lower() == "y"
-
-
-def ask_yes(label: str, *, default: bool) -> bool:
-    """Ask a yes/no question; Enter gives ``default``, and no input at all (EOF) means no."""
-    try:
-        raw = input(f"{label} {'[Y/n]' if default else '[y/N]'} ").strip().lower()
-    except EOFError:
-        print()
-        return False
-    return default if not raw else raw in ("y", "yes")
-
-
 def interview(args: argparse.Namespace, config: dict):
     # Each value below is taken from --config first (if present), with
     # the interactive prompt only firing for fields the config didn't

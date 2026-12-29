@@ -1,4 +1,3 @@
-import argparse
 import io
 import shutil
 import subprocess
@@ -6,7 +5,9 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
-from site_hosting import edge_server as edge
+from site_hosting import server
+from site_hosting.session import Session
+from site_hosting.ssh import SshTools
 
 # Run the generated scripts over stdin as SSH would. Only the inspection and
 # the sudo wrapper are real. No package, checkout or server changes are made.
@@ -48,21 +49,21 @@ class ServerSudo(unittest.TestCase):
             calls.extend(proc.stderr.decode().splitlines())
             return proc.returncode, proc.stdout.decode()
 
-        args = argparse.Namespace(ssh_target="server", server_ref=None)
+        login = Session("server", SshTools("ssh", None), [], [], None)
         log = io.StringIO()
         with (
             redirect_stdout(log),
             redirect_stderr(log),
             patch.object(log, "isatty", return_value=tty),
             patch("sys.stdin.isatty", return_value=tty),
-            patch.object(edge, "SERVER_SCRIPT_BODY", edge.SERVER_SCRIPT_BODY + FIXTURE),
-            patch.object(edge, "run_captured_ssh", ssh),
-            patch.object(edge, "run_streaming_ssh", lambda cmd, script: ssh(cmd, script)[0]),
-            patch.object(edge, "ask_yes", return_value=True),
-            patch.object(edge.pydoc, "pager"),
-            patch.object(edge.getpass, "getpass", side_effect=[password]) as prompt,
+            patch.object(server, "SERVER_SCRIPT_BODY", server.SERVER_SCRIPT_BODY + FIXTURE),
+            patch.object(server, "run_captured_ssh", ssh),
+            patch.object(server, "run_streaming_ssh", lambda cmd, script: ssh(cmd, script)[0]),
+            patch.object(server, "ask_yes", return_value=True),
+            patch.object(server.pydoc, "pager"),
+            patch.object(server.getpass, "getpass", side_effect=[password]) as prompt,
         ):
-            code, _ = edge.server_step(args, edge.SshTools("ssh", None), [], [], None)
+            code = server.server_step(login)
         return code, prompt.call_count, calls
 
     def test_review_and_apply(self):

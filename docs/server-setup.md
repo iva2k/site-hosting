@@ -8,6 +8,11 @@ requests.
 
 From your machine, `python edge/deploy.py user@host --server-only` does steps 1 to 3 below over SSH. It also sets up key login first if you don't have it yet. It lists what it would change and asks before it changes anything. Run it again whenever you like: on a server that is set up it changes nothing, and when this repo has new commits it shows them, with their diff, before it updates `/opt/site-hosting`. Without `--server-only` it goes on to deploy the edge ([edge/README.md](../edge/README.md)), which needs Docker and its compose plugin on the server. Install them first: they are the one thing `deploy.py` doesn't set up (the edge's [Prerequisites](../edge/README.md#prerequisites) say how). It logs in as a user who can sudo, or as root. By hand:
 
+With several servers in the inventory, `site-hosting server install NAME --config FILE` does the same for one of them, and
+only for its parts: a server without `web` gets no Apache, and one without `edge` needs no Docker. It doesn't deploy the
+edge. Run it from your workstation. `site-hosting needs --config FILE` lists the ports to open on each server and the
+DNS records to create, as JSON. It changes nothing and connects to nothing.
+
 ### 1. Apache modules and port
 
 After installing the checkout and enabling headers, review `site-hosting apache status`.

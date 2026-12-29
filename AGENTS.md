@@ -1,7 +1,17 @@
 # Working in this repo
 
-Shared hosting for static sites: the reusable deploy workflow, the server scripts (`scripts/`), the edge (`edge/`,
-Traefik and its deploy) and the templates site repos copy (`examples/`). The README says how the pieces fit.
+Shared hosting for domains: static sites and, later, their mail. The repo holds the reusable deploy workflow, the server
+scripts (`scripts/`), the edge (`edge/`, Traefik and its deploy) and the templates site repos copy (`examples/`). The
+README says how the pieces fit, and [docs/architecture.md](docs/architecture.md) how the code is divided.
+
+**The parts:** edge, web and mail on one core.
+
+1. A part imports the core, never another part, and the core imports no part. A test checks it.
+2. One inventory describes the servers, their parts, and each domain's web and mail. It comes from the client on each run.
+3. A part says what it needs from outside (DNS records, open ports, secrets by name), and the client provides it. The
+   package never changes DNS or a firewall.
+4. Every part can be installed, shows what an install would change without changing it, and can be checked.
+5. Only what two parts really use goes into the core.
 
 ## Branches and pull requests
 

@@ -59,16 +59,17 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 from . import edge_diff, resource
-from .edge_interview import ask_yes, confirm, interview
-from .edge_keys import setup_key_login
+from .ask import ask_yes
+from .edge_interview import interview
 from .edge_records import (
     DEFAULT_REMOTE_DIR,
     LOCAL,
@@ -83,32 +84,20 @@ from .edge_records import (
     save_servers,
 )
 from .edge_render import (
+    apache_listen,
     collect_resolvers,
     config_get,
     effective_tls_for_entry,
     load_config,
     normalize_apache_domains_config,
+    normalize_url,
     render_compose,
 )
-from .edge_server import SITE_HOSTING_DIR, apache_listen, server_step
-from .edge_ssh import (
-    DEFAULT_SSH_OPTS,
-    WIN_DIRECT_SLAVE_UNRELIABLE,
-    SshTools,
-    can_connect_without_password,
-    close_ssh_master,
-    find_tools,
-    make_master_socket_path,
-    open_ssh_master,
-    repair_console_output,
-    run_streaming_ssh,
-    ssh_args,
-    ssh_command_hint,
-    ssh_supports_multiplex,
-    to_msys_path,
-    verify_ssh_password,
-)
 from .edge_upload import build_unified_deploy_script
+from .server import SITE_HOSTING_DIR, Step, server_step
+from .session import session
+from .sites import Inventory, load
+from .ssh import SshTools, find_tools, repair_console_output, run_streaming_ssh, ssh_args, ssh_command_hint
 
 HERE = resource("edge")
 DESCRIPTION = (__doc__ or "Deploy the LAN edge Traefik stack.").splitlines()[0]
@@ -264,8 +253,8 @@ def deploy_all(args: argparse.Namespace) -> int:
     return 0 if all(outcome == "ok" for _, outcome in results) else 1
 
 
-def main(diff_only: bool = False) -> int:
-    """Entry point: parse args, discover tools, set up multiplex master, deploy."""
+def main(diff_only: bool = False, web_step: Callable[[str], Step] | None = None) -> int:
+    """Entry point. ``web_step`` sets Apache up on a server that has the web part too, given its Listen."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "ssh_target",
@@ -298,7 +287,7 @@ def main(diff_only: bool = False) -> int:
     parser.add_argument(
         "--no-server",
         action="store_true",
-        help=f"skip the server step (packages, Apache's modules and port, {SITE_HOSTING_DIR}); deploy the edge alone",
+        help=f"skip the server step (packages, {SITE_HOSTING_DIR}, and Apache's modules and port on a server with web); deploy the edge alone",
     )
     parser.add_argument(
         "--server-only",
@@ -400,17 +389,17 @@ def main(diff_only: bool = False) -> int:
     if args.no_record and args.forget:
         parser.error("--no-record excludes --forget")
     args.diff_only = diff_only
+    args.web_step = web_step
     if args.server_ref and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*", args.server_ref):
         parser.error("invalid server ref")
     if diff_only and (args.list or args.forget or args.server_only or args.render_only):
         parser.error("diff takes only a server and rendering options")
     if args.sites is not None:
-        from site_hosting.sites import load
-
         if args.sites == "":
             parser.error("--sites needs an inventory file or - for stdin")
-        args.inventory = load(args.sites)
-        args.ssh_target = args.ssh_target or args.inventory.server["ssh"]
+        args.inventory = load(args.sites).narrow("edge", args.ssh_target)
+        if not args.inventory.single or not args.ssh_target:
+            args.ssh_target = args.inventory.server["ssh"]
         args.remote_dir = args.remote_dir or args.inventory.server["edge_dir"]
     if args.env_file is not None and not args.env_file.exists():
         parser.error(f"--env-file {args.env_file} does not exist")
@@ -466,6 +455,28 @@ def main(diff_only: bool = False) -> int:
     return rc
 
 
+def check_backend(inventory: Inventory, config: dict) -> None:
+    """The edge sends all its domains to one Apache: its own, or the one that apache.url names."""
+    here = next(iter(inventory.servers))
+    other = {d.web_server: d.name for d in inventory.domains.values() if d.web_server != here}
+    if not other:
+        return
+    used = {d.web_server for d in inventory.domains.values()}
+    if len(used) > 1:
+        raise SystemExit(
+            f"The websites of {here}'s domains are on several servers ({', '.join(sorted(map(str, used)))}), "
+            "and the edge can't send them to more than one yet."
+        )
+    server, domain = next(iter(other.items()))
+    url = config_get(config, "apache.url")
+    if not url or urlparse(normalize_url(str(url))).hostname in ("localhost", "127.0.0.1", "::1"):
+        raise SystemExit(
+            f"{domain}'s website isn't on {here}"
+            + (f" but on {server}" if server else "")
+            + ": set apache.url in the edge config to where the edge reaches it."
+        )
+
+
 def deploy_one(args: argparse.Namespace) -> int:
     """Deploy one server: key login, the server step, then the edge."""
     if args.render_only is not None:
@@ -495,10 +506,9 @@ def deploy_one(args: argparse.Namespace) -> int:
         print()
     # Recorded with the server, so a bare deploy.py uses the same config.
     args.config = config_path
-    # The server step's Apache Listen: the port the edge config sends Apache.
     if getattr(args, "inventory", None):
+        check_backend(args.inventory, config)
         config.setdefault("apache", {})["domains"] = [d.edge() for d in args.inventory.domains.values()]
-    args.apache_listen = apache_listen(config)
 
     if args.render_only is not None:
         return _deploy(args, None, [], [], sudo_password=None, config=config)
@@ -512,135 +522,32 @@ def deploy_one(args: argparse.Namespace) -> int:
             sudo_password=None,
             config=config,
         )
-    tools = find_tools()
-    print("  Discovered toolchain:")
-    print(f"    ssh:     {tools.ssh}")
-    print(f"    sshpass: {tools.sshpass or '(not found)'}")
-    print()
-
-    # Probe whether key / agent auth works. If it does, no prompts at all.
-    # If not, prefer sshpass (one prompt total, password fed to every ssh /
-    # scp / rsync invocation), falling back to ssh-multiplex (one prompt
-    # for the master, then re-prompts on Windows MSYS2 since the slave
-    # attach there is broken - see WIN_DIRECT_SLAVE_UNRELIABLE).
-    print("  Probing SSH authentication mode (≤15s)…")
-    needs_password = not can_connect_without_password(tools.ssh, args.ssh_target, args.identity, args.port)
-
-    ssh_prefix: list[str] = []
-    password_file: str | None = None
-    sudo_password: str | None = None
-    use_master = False
-
-    # Key login first: every later step, and every later run, then needs no
-    # SSH password. Declining keeps the password paths below.
-    if needs_password and ask_yes(
-        f"  Key login to {args.ssh_target} doesn't work yet. Set it up now?", default=True
-    ):
-        key_login = setup_key_login(tools, args.ssh_target, args.identity, args.port)
-        if key_login is None:
-            return 1
-        args.identity, sudo_password = key_login
-        needs_password = False
-
-    if not needs_password:
-        print("  Key / agent auth works - no password prompts expected.\n")
-    elif tools.sshpass:
-        print(f"  Password auth needed for {args.ssh_target}; sshpass available.")
-        print("  Enter the password ONCE; it'll be auto-fed to every ssh / scp / rsync call.")
-        # Verify the password with a test ssh before committing to the full
-        # deploy; on sshpass exit 5 (rejected) the helper re-prompts, up to
-        # 3 attempts. Saves users from wading through a half-broken deploy
-        # caused by a typo'd password.
-        verify_sshopts = DEFAULT_SSH_OPTS + ssh_args(args.identity, args.port)
-        result = verify_ssh_password(tools.sshpass, tools.ssh, args.ssh_target, verify_sshopts)
-        if result is None:
-            return 1
-        sudo_password, password_file = result
-        # password_file stays in native form for the os.unlink() at exit;
-        # the path inside the ssh_prefix arg list goes through to_msys_path
-        # so MSYS sshpass gets a path it parses cleanly (and so the same
-        # ssh_prefix is safe to splice into rsync's `-e` shell argument).
-        ssh_prefix = [tools.sshpass, "-f", to_msys_path(password_file)]
-        # Keep the password in scope so the remote pre-flight can pipe it
-        # to `sudo -S` (matches upload.sh's "we already have the password,
-        # feed it" pattern) for definitive port-listener detection without
-        # re-prompting. Released when main() returns.
-    else:
-        print(
-            "  Password auth needed but sshpass is not installed. Falling back to\n"
-            "  the ssh multiplex master - one prompt for the master, but on Windows\n"
-            "  MSYS2 each direct ssh exec will still re-prompt due to the AF_UNIX\n"
-            "  slave-attach bug.\n"
-            "\n"
-            "  For a single-prompt deploy, install sshpass on this machine:\n"
-            "    MSYS2 / Git Bash:  pacman -S sshpass\n"
-            "    Debian / Ubuntu:   sudo apt-get install sshpass\n"
-            "    macOS / Homebrew:  brew install hudochenkov/sshpass/sshpass\n"
-            "\n"
-            "  Or set up key auth:  ssh-copy-id " + args.ssh_target + "\n",
-            file=sys.stderr,
-        )
-        use_master = not args.no_multiplex
-        if use_master and not args.force_multiplex and not ssh_supports_multiplex(tools.ssh):
-            print(
-                "  Note: local ssh is Windows native OpenSSH; multiplex disabled too.\n"
-                "        Use --force-multiplex to override, or run from Git Bash / WSL.\n"
-            )
-            use_master = False
-
-    mux_socket: str | None = None
-    if use_master:
-        mux_socket = make_master_socket_path(args.ssh_target, args.port)
-        if open_ssh_master(tools.ssh, args.ssh_target, args.identity, args.port, mux_socket):
-            print("  SSH master established.\n")
-        else:
-            print("  SSH master setup failed; falling back to per-command authentication.\n", file=sys.stderr)
-            try:
-                Path(mux_socket).unlink(missing_ok=True)
-            except OSError:
-                pass
-            mux_socket = None
-
-    # Direct ssh / scp slave commands: only attach to master where it
-    # actually helps. With sshpass, master is unnecessary (sshpass already
-    # eliminates prompts). On Windows MSYS2 the slave attach is broken
-    # for direct exec even when there's a master.
-    # mux_socket is kept in native (Windows) form for Python file ops
-    # like Path(...).unlink(); convert to MSYS form on the way out to
-    # ssh, which on MSYS prefers the /c/... layout for socket paths.
-    direct_mux_opts: list[str] = []
-    if mux_socket and not WIN_DIRECT_SLAVE_UNRELIABLE:
-        direct_mux_opts = ["-o", f"ControlPath={to_msys_path(mux_socket)}"]
-
-    sshopts = DEFAULT_SSH_OPTS + direct_mux_opts + ssh_args(args.identity, args.port)
-
-    try:
+    with session(
+        args.ssh_target,
+        args.identity,
+        args.port,
+        multiplex=not args.no_multiplex,
+        force_multiplex=args.force_multiplex,
+    ) as login:
+        # Key login may have been set up just now, with a new key.
+        args.identity = login.identity
         if not args.no_server:
-            rc, sudo_password = server_step(args, tools, ssh_prefix, sshopts, sudo_password)
+            inventory = getattr(args, "inventory", None)
+            web = args.web_step and (not inventory or inventory.has(next(iter(inventory.servers)), "web"))
+            rc = server_step(
+                login,
+                [args.web_step(apache_listen(config))] if web else [],
+                directory=inventory.server["directory"] if inventory else SITE_HOSTING_DIR,
+                server_ref=args.server_ref,
+                otherwise=", or pass --no-server to deploy the edge alone",
+            )
             if rc != 0:
                 return rc
         if args.server_only:
             return 0
         return _deploy(
-            args,
-            tools,
-            ssh_prefix,
-            sshopts,
-            sudo_password=sudo_password,
-            config=config,
+            args, login.tools, login.prefix, login.options, sudo_password=login.sudo_password, config=config
         )
-    finally:
-        if mux_socket is not None:
-            close_ssh_master(tools.ssh, args.ssh_target, mux_socket)
-            try:
-                Path(mux_socket).unlink(missing_ok=True)
-            except OSError:
-                pass
-        if password_file is not None:
-            try:
-                os.unlink(password_file)
-            except OSError:
-                pass
 
 
 def _deploy(
@@ -746,7 +653,11 @@ def _deploy(
     result = edge_diff.compare([*ssh_prefix, tools.ssh, *sshopts, args.ssh_target], args.remote_dir, files)
     if args.diff_only or result == 2:
         return result
-    if not config and not args.reuse and not confirm(f"Push to {args.ssh_target}:{args.remote_dir} ?"):
+    if (
+        not config
+        and not args.reuse
+        and not ask_yes(f"\nPush to {args.ssh_target}:{args.remote_dir} ?", default=False)
+    ):
         print("Aborted.")
         return 1
     script = build_unified_deploy_script(
