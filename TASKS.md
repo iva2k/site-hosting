@@ -186,7 +186,7 @@ Closed 2026-12-28 by the user with [#077]: the inventory ended the guessing in `
 
 ## Todo
 
-### [Sprint13 2026-1228] [TO_REVIEW 070] Apache: one tool for the server level, with the client's own parking pages
+### [Sprint13 2026-1228] [TO_REVIEW 083] Apache: one tool for the server level, with the client's own parking pages
 
 Decided 2026-12-28 by the user: this package manages Apache's port, status page and parking page alone, so that a client needs no Apache scripts of its own. It brings a default parking page, which a client can replace for all names or for single ones. [#065] and [#066] are follow-ups from the Sprint12 review of 2026-12-28. Nothing here blocks Sprint12.
 
@@ -208,7 +208,9 @@ Two releases belong to this sprint, each a step of the user's: [#069] publishes 
 
 * [x] 070 | P3 | [BUG] Check the listener of a vhost on an exact address in `apache test`. #### `test()` in `src/site_hosting/apache.py` finds ports with `(?:\*:` or `port )` followed by digits, so it skips a vhost that `apache2ctl -S` lists alone on an address, such as `127.0.0.1:8081`. When nothing listens there, the test passes. / Take the address and port of every vhost line, IPv6 in brackets too, and connect to that address; for `*` connect to 127.0.0.1, as today. Each one once. Only the listener is tested: such a vhost needs no name in the inventory. / Check: unit tests for `*`, an IPv4 and an IPv6 address, and the throwaway server with a vhost on its own port, whose `Listen` is then removed. RESULT 2026-1228: `apache test` probes each distinct vhost address and port once. Wildcards use IPv4 loopback. Unit tests cover wildcard, IPv4 and bracketed IPv6 listings. The throwaway server passed with a single vhost at 127.0.0.1:8081 and failed as expected after removing its listener. Allowed the expanded Apache startup tests the full Compose wait window. Ruff, mypy and ShellCheck passed. |
 
-* [ ] 071 | P3 | [HUMAN] Release 1.2.0, with this sprint's work. #### After the sprint's pull request, which also sets the version to 1.2.0, is merged. As [#069]. / CMD: `git fetch -q origin && git grep -q '^version = "1.2.0"' origin/main -- pyproject.toml && gh workflow run ci.yml --ref main && sleep 10 && gh run watch --exit-status "$(gh run list -w ci.yml -e workflow_dispatch -L 1 --json databaseId --jq '.[0].databaseId')"` / CHECK: `git ls-remote --exit-code origin refs/tags/v1.2.0 && curl -sf -o /dev/null https://pypi.org/pypi/iva2k-site-hosting/1.2.0/json` | 065, 066, 067, 068, 069, 070
+* [x] 083 | P3 | [OPS] Set the version to 1.2.0. #### The release in [#071] needs the version in this sprint’s pull request. Build and test the distributions before merging. RESULT 2026-1228: Set `pyproject.toml` to 1.2.0. The source archive, wheel build, clean wheel installation, release guards and full Docker suite passed. Publishing remains the separate manual step in [#071]. | 065, 066, 067, 068, 070, 079
+
+* [ ] 071 | P3 | [HUMAN] Release 1.2.0, with this sprint's work. #### After the sprint's pull request, which also sets the version to 1.2.0, is merged. As [#069]. / CMD: `git fetch -q origin && git grep -q '^version = "1.2.0"' origin/main -- pyproject.toml && gh workflow run ci.yml --ref main && sleep 10 && gh run watch --exit-status "$(gh run list -w ci.yml -e workflow_dispatch -L 1 --json databaseId --jq '.[0].databaseId')"` / CHECK: `git ls-remote --exit-code origin refs/tags/v1.2.0 && curl -sf -o /dev/null https://pypi.org/pypi/iva2k-site-hosting/1.2.0/json` | 065, 066, 067, 068, 069, 070, 083
 
 ### [Parked]
 
@@ -220,4 +222,4 @@ Two releases belong to this sprint, each a step of the user's: [#069] publishes 
 
 * [ ] 080 | P4 | [BUG] Refuse an empty `--sites` in `edge deploy`. #### Found 2026-12-28 in the review of Sprint12; 1.0.0 does it too. `src/site_hosting/edge_deploy.py` tests `if args.sites:`, so `--sites ""`, for example from a client's unset variable, counts as not given. The deploy then goes on with the domains of the edge config instead of the inventory's, without a word. / Compare with `None` in all three places: the inventory is loaded, `--servers` excludes `--sites`, and a deploy with `--sites` records no server. An empty value then fails when it is loaded. / Check: a unit test that `--sites ""` stops before anything is rendered or sent, also next to `--servers`. |
 
-* [ ] 083 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 084 | P5 | _next_id: duplicate this line for a new task and bump this id |
