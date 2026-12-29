@@ -721,6 +721,22 @@ class Status(unittest.TestCase):
         apache.PARK.write_text("operator vhost")  # the record still has the name, the vhost doesn't
         apache.refuse_parked(["other.test"])
 
+    def test_parking_alias_continuations(self):
+        apache.PARK.write_text(
+            "ServerAlias first.test \\\n    \"SECOND.TEST\" \\\n    'third.test'\n# ServerAlias unrelated.test\n"
+        )
+        with self.assertRaisesRegex(ValueError, r"parking page for second\.test, third\.test"):
+            apache.refuse_parked(["second.test", "third.test"])
+        apache.refuse_parked(["unrelated.test"])
+
+    def test_unpaired_quote_does_not_block_unrelated_sites(self):
+        for directive in ("ServerName", "ServerAlias"):
+            with self.subTest(directive=directive):
+                apache.PARK.write_text(f'{directive} "parked.test\n')
+                apache.refuse_parked(["unrelated.test"])
+                with self.assertRaisesRegex(ValueError, r"parking page for parked\.test"):
+                    apache.refuse_parked(["parked.test"])
+
     def test_kept_vhost_blocks_launch_after_clearing_parking(self):
         config = self.root / "sites.yaml"
         config.write_text("server: {host: server}\ndomains: [{name: special.test, parking: soon}]")

@@ -309,8 +309,9 @@ def refuse_parked(names):
     if not LINK.is_file():
         return
     # A kept vhost can still claim names after the inventory has cleared the record.
-    directives = re.findall(r"(?im)^[ \t]*Server(?:Name|Alias)[ \t]+(.+)$", LINK.read_text("utf-8", "replace"))
-    claimed = {host.lower() for line in directives for host in shlex.split(line, comments=True)}
+    config = LINK.read_text("utf-8", "replace").replace("\\\n", "")
+    directives = re.findall(r"(?im)^[ \t]*Server(?:Name|Alias)[ \t]+(.+)$", config)
+    claimed = {host.strip("'\"").lower() for line in directives for host in line.partition("#")[0].split()}
     hidden = [name for name in names if name.lower() in claimed]
     if hidden:
         raise ValueError(
