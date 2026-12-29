@@ -7,10 +7,11 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from site_hosting import cli, mail_check, mail_config, mail_hub, mail_relay
+from site_hosting import cli, mail_certs, mail_check, mail_config, mail_hub, mail_relay
 from site_hosting.sites import parse
 
 INVENTORY = """servers:
@@ -33,6 +34,8 @@ relays:
 api: smtp2go, api_secret: out-api}
   single: {host: smtp.single.test, port: 2525, user: me@single.test, secret: single-pw, sender: me@single.test}
 """
+STORE = "certificate: {volume: acme, file: le.json, domain: shop.test}"
+ACME = INVENTORY.replace(STORE, "acme: {email: me@elsewhere.test, port: 8402}")
 SECRETS = {"out-pw": "Sesame:1", "single-pw": "Sesame2"}
 LIVE = """== mailboxes
 alerts@shop.test
@@ -104,6 +107,11 @@ class Inventory(unittest.TestCase):
             ("api: smtp2go", "api: other", "api: expected smtp2go"),
             ("alerts@shop.test", "alerts", "line 15: address"),
             ("  warn_to: ops@elsewhere.test\n", "", "warn_to: required"),
+            ("  " + STORE + "\n", "", "either acme"),
+            (STORE, STORE + "\n  acme: {email: a@b.test}", "either acme"),
+            (STORE, "acme: {email: x}", "email: expected a mail address"),
+            (STORE, "acme: {email: a@b.test, port: 0}", "port: expected a number"),
+            (STORE, "acme: {email: a@b.test, server: 'http://x'}", "server: expected an https URL"),
             ("volume: acme", "volume: '../x'", "volume: invalid value"),
             ("  relay: out", "  directory: /srv/../etc", "directory: expected an absolute path"),
             ("  relay: out", "  directory: /srv", "directory: expected an absolute path"),
@@ -187,9 +195,13 @@ class Files(unittest.TestCase):
             self.assertIn(part, text)
         self.assertEqual(mail_config.compose_file(self.inventory, "eth7", ["# x\na\n"]), text)
         self.assertNotEqual(mail_config.compose_file(self.inventory, "eth7", ["b\n"]), text)
-        del self.inventory.mail["certificate"]
-        with self.assertRaisesRegex(ValueError, "certificate is required"):
-            mail_config.compose_file(self.inventory, "eth7", [])
+        self.assertNotIn("/certs/", text)
+        self.assertNotIn("#[", text)
+        text = mail_config.compose_file(parse(ACME), "eth7", ["a\n"])
+        self.assertNotIn("#[", text)
+        self.assertNotIn("edge", text)
+        self.assertIn("- /srv/mail/certs/live/:/etc/letsencrypt/live/:ro", text)
+        self.assertIn('SSL_DOMAIN: "mail.shop.test"', text)
 
     def plan(self, old, new, known=None, **file):
         """(to write, kept, printed)"""
@@ -205,6 +217,8 @@ class Files(unittest.TestCase):
         self.assertEqual((write, kept), (True, False))
         self.assertIn("only comments change", out)
         self.assertEqual(self.plan("a\n", "b\n")[:2], (False, True))
+        self.assertEqual(self.plan("a\n", "a\nb\n")[:2], (True, False))  # a takeover that loses nothing
+        self.assertEqual(self.plan("a\n", "a\nb\n", known="a\nb\n")[:2], (False, True))  # b was taken out
         self.assertEqual(self.plan("a\n", "b\n", known="a\n")[:2], (True, False))
         self.assertEqual(self.plan("a\n", "b\n", known="z\n")[:2], (False, True))
         for names in ([], ["file"]):
@@ -246,7 +260,8 @@ class Files(unittest.TestCase):
 
 class Check(unittest.TestCase):
     def setUp(self):
-        self.live, self.dns = LIVE, dict(DNS)
+        self.live, self.dns, self.inventory = LIVE, dict(DNS), INVENTORY
+        self.certificates = {"mail.shop.test": mail_certs.Shown([], 50)}
         self.domains = {"shop.test": sender("shop.test")}
         self.usage = mail_relay.Usage(3, 1000, "2027-01-15")
 
@@ -268,8 +283,9 @@ class Check(unittest.TestCase):
             patch.dict(mail_relay.CLIENTS, smtp2go=lambda key: client),
         ):
             live = mail_check.read_live(self.live)
+            live.certificates = self.certificates
             values = {"out-api": "key"} if secrets else None
-            reports = mail_check.check(parse(INVENTORY), live, list(names), values)
+            reports = mail_check.check(parse(self.inventory), live, list(names), values)
         self.asked = client.domains.called
         return max(r.code for r in reports), "\n".join(line for r in reports for line in r.lines)
 
@@ -334,6 +350,21 @@ class Check(unittest.TestCase):
         self.dns["MX", "shop.test"] = mail_check.LookupFailed("no answer")
         self.differs("DNS shop.test MX: no answer", "shop.test", code=2)
 
+    def test_certificates(self):
+        self.assertIn("certificate for mail.shop.test: 50 days left", self.check()[1])
+        self.certificates = {"mail.shop.test": mail_certs.Shown(["port 993's certificate has EXPIRED"], -1)}
+        self.differs("certificate for mail.shop.test: port 993's certificate has EXPIRED")
+        self.inventory = ACME
+        self.certificates = {f"{n}.shop.test": mail_certs.Shown([], 50) for n in ("mail", "imap", "smtp")}
+        self.dns["A", "imap.shop.test"] = ["192.0.2.1"]
+        self.differs("DNS smtp.shop.test A: none. Wanted: the hub's address", "shop.test")
+        self.dns["A", "smtp.shop.test"] = ["192.0.2.1"]
+        code, out = self.check("shop.test")
+        self.assertEqual(code, 0, out)
+        self.assertIn("certificate for imap.shop.test, smtp.shop.test: 50 days left", out)
+        self.dns["A", "smtp.shop.test"] = ["192.0.2.9"]
+        self.differs("DNS smtp.shop.test A: 192.0.2.9. Wanted", "shop.test")
+
     def test_relay(self):
         self.domains = {"shop.test": sender("shop.test", dkim=False)}
         self.differs("DNS needs s1._domainkey.shop.test CNAME dkim.out.test", "shop.test")
@@ -358,6 +389,121 @@ class Check(unittest.TestCase):
         for text in ("", LIVE.replace("== end\n", ""), "mail@shop.test\n" + LIVE):
             with self.assertRaises(ValueError):
                 mail_check.read_live(text)
+
+
+def when(days):
+    return (datetime.now(timezone.utc) + timedelta(days=days, minutes=1)).strftime("%b %d %H:%M:%S %Y GMT")
+
+
+class Certificates(unittest.TestCase):
+    WANTED = {"mail.shop.test": ["mail.shop.test"], "shop.test": ["imap.shop.test", "smtp.shop.test"]}
+
+    def test_names(self):
+        self.assertEqual(mail_config.certificates(parse(INVENTORY)), {"mail.shop.test": ["mail.shop.test"]})
+        names = ["imap.shop.test", "smtp.shop.test"]  # mail. is the hub's own
+        self.assertEqual(
+            mail_config.certificates(parse(ACME)), {"mail.shop.test": ["mail.shop.test"], "shop.test": names}
+        )
+
+        other = parse(ACME.replace("  - {name: other.test}", "  - {name: other.test, mail: receive-only}"))
+        names = ["imap.other.test", "mail.other.test", "smtp.other.test"]
+        self.assertEqual(mail_config.certificates(other)["other.test"], names)
+
+    def test_record(self):
+        acme = dict(parse(ACME).mail["acme"])
+        record = mail_hub.Record("/x", "a@b.test", {}, certs=self.WANTED, acme=acme)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(mail_hub, "RECORD", Path(tmp) / "mail.json"):
+            record.save()
+            self.assertEqual(mail_hub.read_record(), record)
+
+    def test_needs(self):
+        found = cli.needs(parse(ACME))
+        self.assertEqual(found["servers"]["post"]["ports"][-1]["from"], "edge")
+        addresses = [r["name"] for r in found["dns"] if r["part"] == "mail" and r["type"] == "A"]
+        self.assertEqual(addresses, ["mail.shop.test", "imap.shop.test", "smtp.shop.test"])
+        found = cli.needs(parse(ACME.replace(", port: 8402", "")))
+        port = {"port": 80, "protocol": "tcp", "from": "any", "part": "mail"}
+        self.assertEqual(found["servers"]["post"]["ports"][-1], port)
+
+    def certificate(self, names, left=80.0, lifetime=90.0, server="https://ca"):
+        return mail_certs.Certificate(set(names), left, lifetime, "d", server)
+
+    def obtain(self, old, renew=False):
+        """What certbot is asked to do."""
+        acme = {"email": "me@elsewhere.test", "port": 8402, "server": "https://ca"}
+        with patch.object(mail_certs, "read", return_value=old), patch.object(mail_certs, "certbot") as run:
+            mail_certs.obtain(Path("/x"), acme, "a", ["a", "b"], renew)
+        return run.call_args.args if run.called else None
+
+    def test_obtain(self):
+        self.assertIsNone(self.obtain(self.certificate("ab")))
+        for old, renew in (
+            (None, False),
+            (self.certificate("a"), False),
+            (self.certificate("abc"), False),
+            (self.certificate("ab", left=29), False),
+            (self.certificate("ab"), True),
+        ):
+            with self.subTest(old=old):
+                self.assertIn("--keep-until-expiring", self.obtain(old, renew))
+        self.assertIn("--force-renewal", self.obtain(self.certificate("ab", server="https://staging")))
+
+    def test_one_failure_leaves_the_others(self):
+        def obtain(folder, acme, name, names, renew):
+            return "no DNS record" if name == "shop.test" else ""
+
+        with (
+            patch.object(mail_certs, "obtain", obtain),
+            patch.object(mail_certs, "read", return_value=self.certificate(["mail.shop.test"])),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            wanted = dict(reversed(self.WANTED.items()))
+            self.assertEqual(
+                mail_certs.obtain_all(Path("/x"), {}, wanted, True), (False, {"shop.test": "no DNS record"})
+            )
+
+    def test_lists(self):
+        found = {"mail.shop.test": self.certificate(["mail.shop.test"]), "shop.test": None}
+        with patch.object(mail_certs, "read", lambda folder, name: found[name]):
+            lists = mail_certs.lists(Path("/x"), self.WANTED)
+            self.assertEqual(len(mail_config.effective(lists["postfix-sni.cf"])), 1)
+            found["shop.test"] = self.certificate(["imap.shop.test"])  # smtp isn't in it yet
+            lists = mail_certs.lists(Path("/x"), self.WANTED)
+        live = "/etc/letsencrypt/live/shop.test"
+        self.assertIn(f"imap.shop.test {live}/privkey.pem {live}/fullchain.pem\n", lists["postfix-sni.cf"])
+        self.assertIn("local_name imap.shop.test {", lists["dovecot-sni.cf"])
+        self.assertNotIn("smtp.shop.test", "".join(lists.values()))
+
+    def shown(self, *rows, own=True):
+        text = "\n".join([f"file|shop.test||F1|{when(-10)}|{when(80)}", *rows, "end"])
+        return mail_certs.read_shown(text, {"shop.test": ["imap.shop.test"]}, own)["imap.shop.test"]
+
+    def test_shown(self):
+        def row(has="yes", port=993, fingerprint="F1", start=-10, end=80):
+            return f"{has}|imap.shop.test|{port}|{fingerprint}|{when(start)}|{when(end)}"
+
+        good = self.shown(row(), row(port=465, end=60))
+        self.assertEqual((good.problems, int(good.left)), ([], 60))
+        for rows, why in (
+            ([row(), "none|imap.shop.test|465"], "port 465 shows no certificate"),
+            ([row(has="no")], "without this name"),
+            ([row(fingerprint="F2")], "another certificate than the one in the hub's folder"),
+            ([row(start=-70, end=20)], "has 20 days left"),
+            ([row(start=-91, end=-1)], "has EXPIRED"),
+            ([], "not checked"),
+        ):
+            with self.subTest(why=why):
+                self.assertIn(why, "; ".join(self.shown(*rows).problems))
+        self.assertEqual(self.shown(row(start=-29, end=16)).problems, [])  # of 45 days
+        self.assertEqual(self.shown(row(fingerprint="F2"), own=False).problems, [])
+        with self.assertRaises(ValueError):
+            mail_certs.read_shown("", {}, True)
+
+    def test_warning(self):
+        record = mail_hub.Record("/x", "ops@elsewhere.test", {"alerts@a.test": "one"})
+        sender, text = mail_hub.certificate_warning(record, ["imap.a.test: x\r\nBcc: z"])
+        self.assertEqual(sender, "alerts@a.test")
+        self.assertIn("imap.a.test: x??Bcc: z\n", text)
 
 
 class Smtp2go(unittest.TestCase):

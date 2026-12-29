@@ -15,7 +15,7 @@ CONTAINER = "mailserver"
 PROJECT = "mail"
 PORTS = (25, 465, 587, 143, 993)
 RELAYMAP, SASL, GENERIC = "postfix-relaymap.cf", "postfix-sasl-password.cf", "postfix-generic.cf"
-STATIC = ("fail2ban-jail.cf", "postfix-main.cf", "rspamd/override.d/worker-controller.inc")
+STATIC = ("dovecot.cf", "fail2ban-jail.cf", "postfix-main.cf", "rspamd/override.d/worker-controller.inc")
 HEADER = '# Written by "site-hosting mail install" from the inventory. Change that, then run it again.\n'
 HIDDEN = "(hidden)"
 
@@ -32,7 +32,7 @@ mail_install() { :; }
 
 def mail_step() -> Step:
     """Only a package: the hub itself needs the inventory and secrets, so mail install runs on the server."""
-    return Step("mail", "the mail hub's tools", "bind9-dnsutils", SCRIPT)
+    return Step("mail", "the mail hub's tools", "bind9-dnsutils openssl", SCRIPT)
 
 
 def hub(inventory: Inventory) -> dict:
@@ -94,19 +94,20 @@ def static_files() -> dict[str, str]:
 def compose_file(inventory: Inventory, interface: str, static: list[str]) -> str:
     """The container's settings. ``static`` holds the texts of the files that it reads only when it is created."""
     mail = hub(inventory)
-    if "certificate" not in mail:
-        raise ValueError("mail: certificate is required: the edge's certificate that the hub presents")
     lines = [line for text in static for line in effective(text)]
     values = {
         "DIGEST": hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16],
         "HOST": mail["host"],
         "INTERFACE": interface,
         "DIRECTORY": mail["directory"],
-        "CERTIFICATE_VOLUME": mail["certificate"]["volume"],
-        "CERTIFICATE_FILE": mail["certificate"]["file"],
-        "CERTIFICATE_DOMAIN": mail["certificate"]["domain"],
+        "CERTIFICATE_DOMAIN": mail["host"],
     }
+    if "certificate" in mail:
+        values |= {"CERTIFICATE_" + key.upper(): value for key, value in mail["certificate"].items()}
     body = resource("mail/compose.yaml").read_bytes().decode().partition("\n\n")[2]
+    other = "acme" if "certificate" in mail else "edge"
+    body = re.sub(rf"(?ms)^ *#\[{other}\]\n.*?^ *#\[end\]\n", "", body)
+    body = re.sub(r"(?m)^ *#\[\w+\]\n", "", body)
     return HEADER + re.sub(r"__([A-Z_]+?)__", lambda match: values[match[1]], body)
 
 
@@ -115,6 +116,21 @@ def spf(inventory: Inventory, domain) -> str:
         return "v=spf1 -all"
     allowed = inventory.relays[domain.relay].get("spf")
     return f"v=spf1 {allowed} ~all" if allowed else "v=spf1 ~all"
+
+
+def certificates(inventory: Inventory) -> dict[str, list[str]]:
+    """The names in each certificate: the hub's own, and with acme those that mail apps guess for each domain.
+
+    A domain without mailboxes of its own gets none: nobody logs in there. The hub's name is in its own only."""
+    mail = hub(inventory)
+    found = {mail["host"]: [mail["host"]]}
+    if "acme" in mail:
+        for domain in inventory.domains.values():
+            if domain.mail == "send-receive" or (domain.mail == "receive-only" and not domain.alias_of):
+                names = [f"{label}.{domain.name}" for label in ("mail", "imap", "smtp")]
+                names = [name for name in names if name != mail["host"]]
+                found[domain.name] = sorted({*found.get(domain.name, []), *names})
+    return found
 
 
 def records(inventory: Inventory, domain) -> list[dict]:
@@ -129,6 +145,10 @@ def records(inventory: Inventory, domain) -> list[dict]:
     if domain.mail != "none":
         value = f"10 {hub(inventory)['host']}"
         found.insert(0, {"name": domain.name, "type": "MX", "value": value, "part": "mail"})
+        server, host = hub(inventory)["server"], hub(inventory)["host"]
+        for name in certificates(inventory).get(domain.name, []):
+            if name != host:
+                found.append({"name": name, "type": "A", "server": server, "part": "mail"})
     return found
 
 
@@ -140,6 +160,10 @@ def needs(inventory: Inventory) -> tuple[dict[str, list], list]:
         return {}, dns
     dns.insert(0, {"name": mail["host"], "type": "A", "server": mail["server"], "part": "mail"})
     ports = [{"port": port, "protocol": "tcp", "from": "any", "part": "mail"} for port in (25, 465, 587, 993)]
+    if "acme" in mail:
+        port = mail["acme"]["port"]
+        # Let's Encrypt asks on port 80. With another port the edge has that one, and passes the question on.
+        ports.append({"port": port, "protocol": "tcp", "from": "any" if port == 80 else "edge", "part": "mail"})
     return {mail["server"]: ports}, dns
 
 

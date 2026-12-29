@@ -188,6 +188,8 @@ def run() -> int:
         action.add_argument("alias", help="an address, or @domain for all its other addresses")
         action.add_argument("address", help="where the mail goes")
     actions.add_parser("watch", help="Warn by mail about stuck mail (the timer runs this)")
+    renew = actions.add_parser("certs", help="Get and renew the hub's certificates (the timer runs this)")
+    renew.add_argument("--warn", action="store_true", help="mail a warning when something is wrong")
     machine = commands.add_parser("server", help="Manage SSH access and set servers up")
     access = machine.add_subparsers(dest="action", required=True)
     setup = access.add_parser("install", help="Install what a server's parts need, from this workstation")

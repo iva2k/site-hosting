@@ -321,7 +321,7 @@ certificate check on:
 ```yaml
 acme_passthrough:
   - url: http://127.0.0.1:8402
-    labels: [imap, smtp]
+    labels: [mail, imap, smtp]
 ```
 
 - Requests to `http://imap.<any domain>/.well-known/acme-challenge/` go to that `url`. Everything else on port 80 is

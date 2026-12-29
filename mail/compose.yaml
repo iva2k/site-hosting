@@ -39,8 +39,10 @@ services:
       ENABLE_POP3: 0
       ENABLE_MANAGESIEVE: 0
       ENABLE_UPDATE_CHECK: 0 # the image is pinned
+      #[edge]
       # The certificate for a name comes out of the mounted Traefik store. Traefik rewrites that file in place when it
       # renews, and the container then reloads Postfix and Dovecot itself.
+      #[end]
       SSL_TYPE: letsencrypt
       SSL_DOMAIN: "__CERTIFICATE_DOMAIN__"
     volumes:
@@ -49,6 +51,12 @@ services:
       - __DIRECTORY__/mail-state/:/var/mail-state/
       - __DIRECTORY__/mail-logs/:/var/log/mail/
       - /etc/localtime:/etc/localtime:ro
+      #[acme]
+      # "site-hosting mail certs" keeps the certificates there. certbot's account key stays outside.
+      - __DIRECTORY__/certs/live/:/etc/letsencrypt/live/:ro
+      - __DIRECTORY__/certs/archive/:/etc/letsencrypt/archive/:ro
+      #[end]
+      #[edge]
       # One file of the edge's ACME volume, read-only. Only this file: the container writes the certificate it
       # extracts to /etc/letsencrypt/live/.
       - type: volume
@@ -57,14 +65,17 @@ services:
         read_only: true
         volume:
           subpath: __CERTIFICATE_FILE__
+      #[end]
     healthcheck:
       test: "ss --listening --tcp | grep -P 'LISTEN.+:smtp' || exit 1"
       timeout: 3s
       retries: 0
       start_period: 2m # every 5 s while it starts, then every 30 s
       start_interval: 5s
+      #[edge]
 
 volumes:
   edge-letsencrypt:
     external: true
     name: __CERTIFICATE_VOLUME__
+      #[end]

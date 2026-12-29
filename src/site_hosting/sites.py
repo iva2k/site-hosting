@@ -16,10 +16,11 @@ SSH_NAME = r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*"
 SERVER_NAME = r"[a-z0-9][a-z0-9-]*"
 PARTS = ("edge", "web", "mail")
 MAIL = ("send-receive", "receive-only", "none")
+LETS_ENCRYPT = "https://acme-v02.api.letsencrypt.org/directory"
 RELAY_APIS = ("smtp2go",)
 ADDRESS = r"[a-z0-9._%+-]+@" + DOMAIN
 SECRET_NAME = r"[a-z0-9][a-z0-9_.-]*"
-NOT_TEXT = "domains server servers parts site www mail relays accounts certificate port max_domains".split()
+NOT_TEXT = "domains server servers parts site www mail relays accounts certificate acme port max_domains".split()
 ONLY = "server"  # the name of the server in an inventory with a single server
 
 
@@ -280,7 +281,7 @@ def parse_mail(data: Fields, servers: dict[str, dict]) -> tuple[Fields | None, d
         data.fail("mail", "expected a mapping")
     if not isinstance(data.get("relays", mail), Fields):
         data.fail("relays", "expected a mapping from names to relays")
-    mail.validate("server host relay accounts directory warn_to certificate", "host warn_to")
+    mail.validate("server host relay accounts directory warn_to certificate acme", "host warn_to")
     relays = parse_relays(data["relays"]) if "relays" in data else {}
     having = [name for name, server in servers.items() if "mail" in server.get("parts", ())]
     if "servers" not in data:
@@ -310,6 +311,20 @@ def parse_mail(data: Fields, servers: dict[str, dict]) -> tuple[Fields | None, d
         for key, pattern in (("volume", PAGE_NAME), ("file", r"[a-zA-Z0-9_][\w.-]*"), ("domain", DOMAIN)):
             if not re.fullmatch(pattern, certificate[key], re.ASCII):
                 certificate.fail(key)
+    if ("certificate" in mail) == ("acme" in mail):
+        mail.fail("acme", "needs either acme, for certificates of the hub's own, or certificate, for the edge's")
+    if "acme" in mail:
+        acme = mail["acme"]
+        if not isinstance(acme, Fields):
+            mail.fail("acme", "expected a mapping")
+        acme.validate("email port server", "email")
+        if not re.fullmatch(ADDRESS, acme["email"].lower()):
+            acme.fail("email", "expected a mail address")
+        port = acme.setdefault("port", 80)
+        if type(port) is not int or not 0 < port < 65536:
+            acme.fail("port", "expected a number from 1 to 65535")
+        if not re.fullmatch(r"https://[\w.:/-]+", acme.setdefault("server", LETS_ENCRYPT), re.ASCII):
+            acme.fail("server", "expected an https URL")
     accounts = mail.setdefault("accounts", [])
     if not isinstance(accounts, list):
         mail.fail("accounts", "expected a list")

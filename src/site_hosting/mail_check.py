@@ -7,6 +7,7 @@ import subprocess
 from dataclasses import dataclass, field
 
 from . import mail_config, mail_relay
+from .mail_certs import Shown
 from .sites import Domain, Inventory
 
 RESOLVER = "1.1.1.1"  # a public one, to see what the world gets
@@ -23,6 +24,7 @@ class Live:
     mailboxes: set[str]
     aliases: dict[str, list[str]]  # alias or @domain -> addresses
     routes: dict[str, str]  # sender or @domain -> relay
+    certificates: dict[str, Shown] = field(default_factory=dict)  # name -> what an app gets for it
 
 
 @dataclass
@@ -182,16 +184,35 @@ def _route(sender: str, found: str | None, wanted: str | None, report: Report) -
         report.bad(f"{sender} sends through {found or 'no relay'}, not {wanted or 'none'}: run mail install")
 
 
+def _certificate(names: list[str], live: Live, report: Report) -> None:
+    good = []
+    for name in names:
+        shown = live.certificates.get(name)
+        if shown and not shown.problems:
+            good.append((name, shown.left))
+        for problem in shown.problems if shown else ["not checked"]:
+            report.bad(f"certificate for {name}: {problem}. Try sudo site-hosting mail certs")
+    if good:
+        report.ok(f"certificate for {', '.join(n for n, _ in good)}: {min(d for _, d in good):.0f} days left")
+
+
+def _hub_addresses(inventory: Inventory, resolver: str) -> set[str]:
+    return set(dig("A", mail_config.hub(inventory)["host"], resolver))
+
+
 def _dns(inventory: Inventory, domain: Domain, resolver: str, report: Report) -> None:
     mail = inventory.mail
     for record in mail_config.records(inventory, domain):
-        kind, name, value = record["type"], record["name"], record["value"]
+        kind, name, value = record["type"], record["name"], record.get("value", "the hub's address")
         try:
             found = dig(kind, name, resolver)
+            hub = _hub_addresses(inventory, resolver) if kind == "A" else set()
         except LookupFailed as error:
             report.skip(f"DNS {name} {kind}: {error}")
             continue
-        if kind == "MX":
+        if kind == "A":
+            good = bool(found) and set(found) == hub
+        elif kind == "MX":
             hosts = [answer.split()[-1] for answer in found]
             good = hosts == [value.split()[-1]]
         else:
@@ -256,6 +277,9 @@ def check_domain(
         wanted = mail_config.nexthop(inventory.relays[domain.relay]) if domain.relay else None
         _route("@" + domain.name, live.routes.get("@" + domain.name), wanted, report)
         _dns(inventory, domain, resolver, report)
+        names = mail_config.certificates(inventory).get(domain.name)
+        if names and domain.name != mail_config.hub(inventory)["host"]:
+            _certificate(names, live, report)
     if domain.relay:
         _at_relay(domain, relays[domain.relay], resolver, report)
     else:
@@ -306,6 +330,7 @@ def check(
             (report.ok if address else report.bad)(f"DNS {mail['host']} A {', '.join(address) or 'none'}")
         except LookupFailed as error:
             report.skip(f"DNS {mail['host']} A: {error}")
+        _certificate(mail_config.certificates(inventory)[mail["host"]], live, report)
         own = {"@" + domain.name for domain in domains if domain.mail}  # reported with their domains
         wanted = {
             sender: mail_config.nexthop(inventory.relays[r]) for sender, r in mail_config.routes(inventory).items()

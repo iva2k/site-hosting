@@ -13,7 +13,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import CHECKOUT, INSTALLED, interactive, mail_check, mail_config, resource
+from . import CHECKOUT, INSTALLED, interactive, mail_certs, mail_check, mail_config, resource
 from .ask import confirm
 from .files import digest, show_diff, write_whole
 from .mail_config import CONTAINER, GENERIC, PORTS, PROJECT, SASL
@@ -21,8 +21,8 @@ from .sites import ADDRESS, DOMAIN, Inventory, load
 
 RECORD = Path("/etc/site-hosting/mail.json")
 UNITS = Path("/etc/systemd/system")
-WATCH = "site-hosting-mail-watch"
-STAMP = Path("/var/lib/site-hosting-mail/warned")  # when watch last warned; gone once nothing is stuck
+WATCH, CERTS = "site-hosting-mail-watch", "site-hosting-mail-certs"
+STATE = Path("/var/lib/site-hosting-mail")  # a file per warning: when it was last sent; gone once all is well
 KEPT = 3
 # In the container
 ACCOUNTS = "/tmp/docker-mailserver/postfix-accounts.cf"
@@ -38,6 +38,8 @@ class Record:
     warn_to: str
     routes: dict[str, str]
     files: dict[str, str] = field(default_factory=dict)
+    certs: dict[str, list[str]] = field(default_factory=dict)  # names per certificate, the hub's own first
+    acme: dict | None = None  # without it the hub shows the edge's certificate
 
     def save(self) -> None:
         RECORD.parent.mkdir(parents=True, exist_ok=True)
@@ -150,13 +152,17 @@ def interface() -> str:
 
 
 def changed_by_operator(path: Path, file: File, record: Record | None, options) -> bool:
-    """Whether an existing file stays: neither written by an install nor the same but for comments, nor named."""
+    """Whether an existing file stays: the operator changed it since the last install, and didn't name it.
+
+    A file from before the first install stays only if it has a setting that the new one lacks."""
     if not path.exists() or options.reinstall == [] or path.name in (options.reinstall or ()):
         return False
     old = file.shown(path.read_bytes().decode())
-    if record and record.files.get(str(path)) == digest(old):
-        return False
-    return mail_config.effective(old) != mail_config.effective(file.shown(file.text))
+    known = record.files.get(str(path)) if record else None
+    now, new = mail_config.effective(old), mail_config.effective(file.shown(file.text))
+    if not known:
+        return not set(now) <= set(new)
+    return known != digest(old) and now != new
 
 
 def wanted_files(
@@ -171,9 +177,10 @@ def wanted_files(
     files[directory / "compose.yaml"] = File(mail_config.compose_file(inventory, interface(), static))
     for name, text in mail_config.relay_files(inventory, secrets).items():
         files[directory / "config" / name] = File(text, 0o600, secret=name == SASL)
-    for kind in ("service", "timer"):
-        text = resource(f"mail/{WATCH}.{kind}").read_bytes().decode().replace("__COMMAND__", command())
-        files[UNITS / f"{WATCH}.{kind}"] = File(text, unit=True)
+    for unit in (f"{name}.{kind}" for name in (WATCH, CERTS) for kind in ("service", "timer")):
+        text = resource(f"mail/{unit}").read_bytes().decode()
+        text = text.replace("__COMMAND__", command()).replace("__DIRECTORY__", str(directory))
+        files[UNITS / unit] = File(text, unit=True)
     return files
 
 
@@ -223,7 +230,10 @@ def write_files(files: dict[Path, File], write: list[Path], record: Record | Non
 
 def make_directories(directory: Path) -> None:
     """Only root reaches in: config holds password hashes and the relays' passwords, mail-data the mailboxes."""
-    for path in (directory, *(directory / name for name in ("config", "mail-data", "mail-state", "mail-logs"))):
+    for path in (
+        directory,
+        *(directory / name for name in ("config", "mail-data", "mail-state", "mail-logs", "certs")),
+    ):
         if not path.exists():
             path.mkdir(mode=0o700, parents=True)
             print(f"Created {path}")
@@ -236,8 +246,8 @@ def check_host(mail: dict) -> None:
     """Refuse before anything changes."""
     if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
         raise ValueError("the mail hub needs Docker with its compose plugin")
-    volume = mail["certificate"]["volume"]
-    if subprocess.run(["docker", "volume", "inspect", volume], capture_output=True).returncode:
+    volume = mail["certificate"]["volume"] if "certificate" in mail else None
+    if volume and subprocess.run(["docker", "volume", "inspect", volume], capture_output=True).returncode:
         raise ValueError(f"no Docker volume {volume}, which holds the hub's certificate: deploy the edge first")
     project = inspect('{{index .Config.Labels "com.docker.compose.project"}}')
     if state() != "no container" and project != PROJECT:
@@ -261,15 +271,45 @@ def check_host(mail: dict) -> None:
 
 
 def wait_healthy(seconds: int = 180) -> None:
-    print("Waiting for the hub to be ready")
-    for _ in range(seconds // 3):
+    for attempt in range(seconds // 3):
         now = state()
         if now == "running healthy":
             return
+        if not attempt:
+            print("Waiting for the hub to be ready")
         if not now.startswith("running"):
             break
         time.sleep(3)
     raise ValueError(f"the hub isn't healthy but {state()}. See: docker logs --tail 50 {CONTAINER}")
+
+
+def reload(program: str) -> None:
+    done = subprocess.run(["docker", "exec", CONTAINER, program, "reload"], capture_output=True, encoding="utf-8")
+    if done.returncode:
+        raise ValueError(f"{program} didn't reload: {(done.stderr or done.stdout).strip()[-500:]}")
+
+
+def reload_certificates() -> None:
+    """Postfix and Dovecot read the certificates and the lists of names again. Logins and transfers go on."""
+    for program in ("postfix", "dovecot"):
+        reload(program)
+
+
+def certificates_to_do(directory: Path, acme: dict, wanted: dict[str, list[str]]) -> bool:
+    """Show the hub's certificates, and what install would get or delete."""
+    folder, todo = directory / "certs", False
+    for name, names in wanted.items():
+        found = mail_certs.read(folder, name)
+        if found and found.names == set(names) and found.server == acme["server"]:
+            print(f"Certificate {name}: {', '.join(names)}, {found.left:.0f} days left")
+        else:
+            print(f"Certificate {name}: to {'replace' if found else 'get'}, for {', '.join(names)}")
+            todo = True
+    for name in mail_certs.existing(folder):
+        if name not in wanted:
+            print(f"Certificate {name}: to delete")
+            todo = True
+    return todo
 
 
 def install(options) -> int:
@@ -292,8 +332,18 @@ def install(options) -> int:
         print(f"Taking over the hub in {directory}: its mail, mailboxes, aliases and passwords stay as they are")
     write, kept = plan(files, record, options)
     make_directories(directory)
+    folder, certs = directory / "certs", mail_config.certificates(inventory)
+    acme = dict(mail["acme"]) if "acme" in mail else None
+    new_certs, failed = mail_certs.obtain_all(folder, acme, certs, renew=False) if acme else (False, {})
+    if acme and not mail_certs.read(folder, mail["host"]):
+        raise ValueError(f"the hub needs a certificate for {mail['host']} first. Nothing else was changed")
     write_files(files, write, record)
-    proposed = Record(mail["directory"], mail["warn_to"], mail_config.routes(inventory))
+    config = directory / "config"
+    if not acme or not (config / mail_certs.POSTFIX).exists():
+        mail_certs.write_lists(
+            config, folder, {}
+        )  # the programs don't start with a list of files that aren't there
+    proposed = Record(mail["directory"], mail["warn_to"], mail_config.routes(inventory), certs=certs, acme=acme)
     for path, file in files.items():
         old = record.files.get(str(path)) if record else None
         if path not in kept:
@@ -313,17 +363,27 @@ def install(options) -> int:
     before = inspect("{{.Id}}") if running() else ""
     compose(mail["directory"], "up", "-d", "--no-build")
     if directory / "config" / GENERIC in write and inspect("{{.Id}}") == before:
-        docker("exec", CONTAINER, "postfix", "reload")  # it applies the other relay files itself
+        reload("postfix")  # it applies the other relay files itself
     wait_healthy()
+    if acme:
+        # Only now: the container that ran before may not have the certificates' folder.
+        if mail_certs.write_lists(config, folder, certs) or (new_certs and inspect("{{.Id}}") == before):
+            reload_certificates()
+        mail_certs.delete_others(folder, certs)
     for address in mailboxes(mail["directory"]):
         self_alias(mail["directory"], address)
     if any(files[path].unit for path in write):
         subprocess.run(["systemctl", "daemon-reload"], check=True)
-    subprocess.run(["systemctl", "enable", "--now", f"{WATCH}.timer"], check=True)
+    subprocess.run(["systemctl", "enable", "--now", f"{WATCH}.timer", f"{CERTS}.timer"], check=True)
     missing = [a["address"] for a in mail["accounts"] if a["address"] not in mailboxes(mail["directory"])]
     for address in missing:
         print(f"No mailbox for the account {address} yet: sudo site-hosting mail mailbox add {address}")
     print("The mail hub runs. Next: site-hosting mail check")
+    if failed:
+        print(
+            f"Certificates missing or old: {', '.join(failed)}. The timer tries again twice a day, or run mail install"
+        )
+        return 1
     return KEPT if kept else 0
 
 
@@ -336,6 +396,8 @@ def status(options) -> int:
     record = read_record()
     try:
         write, kept = plan(wanted_files(inventory, secrets, record, options), record, options)
+        acme, wanted = mail.get("acme"), mail_config.certificates(inventory)
+        todo = certificates_to_do(Path(mail["directory"]), acme, wanted) if acme else False
     except PermissionError:
         raise ValueError("run this with sudo: only root can read the hub's files") from None
     if secrets is None:
@@ -350,11 +412,10 @@ def status(options) -> int:
         print("Queue:", docker("exec", CONTAINER, "postqueue", "-p").strip().splitlines()[-1])
         timer = subprocess.run(["systemctl", "is-active", f"{WATCH}.timer"], capture_output=True, encoding="utf-8")
         print("Watch for stuck mail:", timer.stdout.strip() or "unknown")
-    print(
-        f"Mail apps: IMAP {mail['host']} port 993 (SSL/TLS), SMTP {mail['host']} port 465 (SSL/TLS) or 587 (STARTTLS)"
-    )
+    imap, smtp = ("imap.DOMAIN", "smtp.DOMAIN") if acme else (mail["host"], mail["host"])
+    print(f"Mail apps: IMAP {imap} port 993 (SSL/TLS), SMTP {smtp} port 465 (SSL/TLS) or 587 (STARTTLS)")
     print("           The user name is the whole address.")
-    if write or not record or not running():
+    if write or todo or not record or not running():
         return 1
     return KEPT if kept else 0
 
@@ -592,6 +653,18 @@ def stuck_mail(record: Record, queue: str, now: float) -> tuple[str, str]:
     return sender, "\n".join(text)
 
 
+def warn(record: Record, name: str, sender: str, message: str) -> None:
+    """Send a warning from inside the container, which needs no login and no certificate. At most once a day."""
+    stamp = STATE / name
+    if stamp.exists() and time.time() - stamp.stat().st_mtime < 86100:
+        print(f"Warned {record.warn_to} less than a day ago")
+        return
+    docker("exec", "-i", CONTAINER, "sendmail", "-i", "-f", sender, "--", record.warn_to, text=message)
+    print(f"Warned {record.warn_to} as {sender}")
+    STATE.mkdir(parents=True, exist_ok=True)
+    stamp.touch()
+
+
 def watch() -> int:
     """Warn by mail while mail is stuck, at most once a day. A relay that refuses mail shows nowhere else."""
     record = installed()
@@ -600,27 +673,87 @@ def watch() -> int:
     sender, message = stuck_mail(record, docker("exec", CONTAINER, "postqueue", "-j"), time.time())
     if not message:
         print("Nothing waits in the hub's queue for over an hour")
-        STAMP.unlink(missing_ok=True)
+        (STATE / "warned").unlink(missing_ok=True)
         return 0
     print(message.partition("\n\n")[2])
-    if STAMP.exists() and time.time() - STAMP.stat().st_mtime < 86100:
-        print(f"Warned {record.warn_to} less than a day ago")
-        return 0
-    docker("exec", "-i", CONTAINER, "sendmail", "-i", "-f", sender, "--", record.warn_to, text=message)
-    print(f"Warned {record.warn_to} as {sender}")
-    STAMP.parent.mkdir(parents=True, exist_ok=True)
-    STAMP.touch()
+    warn(record, "warned", sender, message)
     return 0
+
+
+# ---- certificates -----------------------------------------------------------
+
+
+def shown_certificates(wanted: dict[str, list[str]], own: bool) -> dict[str, mail_certs.Shown]:
+    """What an app gets for each name. Needs no root."""
+    names = [name for each in wanted.values() for name in each]
+    return mail_certs.read_shown(
+        docker("exec", CONTAINER, "bash", "-c", mail_certs.PROBE, "sh", *names), wanted, own
+    )
+
+
+def certificate_warning(record: Record, problems: list[str]) -> tuple[str, str]:
+    server = socket.gethostname()
+    senders = ["mail" + name if name.startswith("@") else name for name in record.routes]
+    text = [
+        f"From: {senders[0] if senders else ''}",
+        f"To: {record.warn_to}",
+        f"Subject: [{server}] The mail hub's certificates need attention",
+        "Auto-Submitted: auto-generated",
+        "",
+        "Mail apps refuse to connect once a certificate has expired. Mail still arrives and waits in the mailboxes.",
+        "",
+        *("".join(c if " " <= c <= "~" else "?" for c in problem) for problem in problems[:40]),
+        "",
+        f"Try again now, on {server}: sudo site-hosting mail certs",
+        "",
+    ]
+    return senders[0] if senders else "", "\n".join(text)
+
+
+def certs(options) -> int:
+    """Get, renew and delete certificates as the last install wanted them, then look at what the hub shows."""
+    record = installed()
+    if os.geteuid():  # type: ignore[attr-defined]
+        raise ValueError("run this with sudo")
+    problems, directory = [], Path(record.directory)
+    if record.acme:
+        folder = directory / "certs"
+        changed, failed = mail_certs.obtain_all(folder, record.acme, record.certs, renew=True)
+        problems = [f"{name} wasn't renewed: {reason}" for name, reason in failed.items()]
+        changed |= mail_certs.write_lists(directory / "config", folder, record.certs)
+        if changed and running():
+            reload_certificates()
+        mail_certs.delete_others(folder, record.certs)
+    if not running():
+        raise ValueError(f"the hub isn't running: {state()}")
+    wait_healthy()
+    for attempt in range(20):
+        shown = shown_certificates(record.certs, bool(record.acme))
+        problems_now = [problem for each in shown.values() for problem in each.problems]
+        # A reload takes a moment. After a start of the server Dovecot can take longer than that.
+        if not problems_now or (attempt >= 4 and not any("no certificate" in text for text in problems_now)):
+            break
+        time.sleep(3)
+    for name, each in shown.items():
+        print(f"{name}: " + ("; ".join(each.problems) or f"{each.left:.0f} days left"))
+        problems += [f"{name}: {problem}" for problem in each.problems]
+    if not problems:
+        (STATE / "certs-warned").unlink(missing_ok=True)
+    elif options.warn:
+        warn(record, "certs-warned", *certificate_warning(record, problems))
+    return int(bool(problems))
 
 
 def check(options) -> int:
     inventory = load(options.config)
-    mail_config.hub(inventory)
+    mail = mail_config.hub(inventory)
     secrets = None
     if options.secrets is not None:
         names = [r["api_secret"] for r in inventory.relays.values() if "api_secret" in r]
         secrets = mail_config.read_secrets(options.secrets, names)
-    reports = mail_check.check(inventory, read_lists(), options.domains, secrets, options.resolver)
+    live = read_lists()
+    live.certificates = shown_certificates(mail_config.certificates(inventory), "acme" in mail)
+    reports = mail_check.check(inventory, live, options.domains, secrets, options.resolver)
     for report in reports:
         print("\n".join(report.lines))
     return max(report.code for report in reports)
@@ -635,4 +768,6 @@ def manage(options) -> int:
         return alias(options)
     if options.action == "watch":
         return watch()
+    if options.action == "certs":
+        return certs(options)
     return {"install": install, "status": status, "check": check}[options.action](options)

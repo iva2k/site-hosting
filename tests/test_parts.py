@@ -32,7 +32,7 @@ PARTS = {
         "edge_render",
         "edge_upload",
     },
-    "mail": {"mail_check", "mail_config", "mail_hub", "mail_relay"},
+    "mail": {"mail_certs", "mail_check", "mail_config", "mail_hub", "mail_relay"},
     "web": {"agents", "apache", "checks", "operations", "web_server"},
 }
 ALL = {"__main__", "cli"}  # know every part

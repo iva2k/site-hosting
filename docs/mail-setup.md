@@ -12,8 +12,8 @@ The package never changes DNS, a firewall or a relay's account. It tells you wha
 - A server with Debian or Ubuntu, and Docker 26 or newer with its compose plugin. Ports 25, 143, 465, 587 and 993 must be
   free.
 - An account at a relay that takes STARTTLS, usually on port 587. docker-mailserver supports no other kind.
-- A certificate for the hub's name in the store of the [edge](../edge/README.md) on the same server, for example a
-  wildcard one.
+- Port 80 for the hub's certificates: its own, or passed on by the [edge](../edge/README.md) (see
+  [Certificates](#certificates)).
 
 ## 1. Describe it in the inventory
 
@@ -33,7 +33,7 @@ mail:
   host: mail.example.com
   relay: relay1
   warn_to: you@example.org
-  certificate: { volume: site-edge_traefik-letsencrypt, file: acme-le-dns-cloudflare.json, domain: example.com }
+  acme: { email: you@example.org, port: 8402 }
   accounts:
     - { address: alerts@example.com, relay: relay2 }
 
@@ -63,7 +63,8 @@ relays:
 | `host` | The hub's name, which is the MX of every domain |
 | `relay` | The relay of the domains that name none |
 | `warn_to` | Gets a mail when messages are stuck. Use an address outside this hub |
-| `certificate` | The Docker volume and file of the edge's certificate store, and the domain of the certificate in it |
+| `acme` | How the hub gets its certificates: `email` for the account at Let's Encrypt, and `port` (default 80) where it answers the check. By setting it you accept Let's Encrypt's terms. `server` names another ACME server |
+| `certificate` | Instead of `acme`: show one certificate of the edge on the same server. See [Certificates](#certificates) |
 | `accounts` | Logins that send through a relay of their own, such as a server's alerts |
 | `directory` | Default `/srv/mail` |
 
@@ -126,7 +127,7 @@ A docker-mailserver hub keeps its mail, mailboxes, aliases, passwords and queue 
 and the folder has this layout: `config`, `mail-data`, `mail-state` and `mail-logs`, mounted as in
 [mail/compose.yaml](../mail/compose.yaml).
 
-1. Run `mail status` first. Files that differ only in comments are taken over. It keeps any other file that differs.
+1. Run `mail status` first. A file is taken over when the new one has all its settings. Any other file stays.
    Compare it, and move your setting to the inventory or name the file in `--reinstall`.
 2. Run `mail install`. It creates the container again, once.
 3. Turn off your own timers and scripts for the hub.
@@ -152,8 +153,53 @@ sudo site-hosting mail alias list
 - A receive-only alias needs its catch-all by hand, as `@example.net` above.
 - A login sends only as its own address and its aliases, not as every address of the catch-all.
 
-**Mail apps:** IMAP `mail.host` port 993 with SSL/TLS. SMTP `mail.host` port 465 with SSL/TLS, or 587 with STARTTLS. The
-user name is the whole address.
+**Mail apps:** IMAP `imap.example.com` port 993 with SSL/TLS. SMTP `smtp.example.com` port 465 with SSL/TLS, or 587 with
+STARTTLS. The user name is the whole address. Most apps guess these names from the address. `mail.example.com` works for
+both. With `certificate` instead of `acme`, use the name in `mail.host` everywhere.
+
+## Certificates
+
+Mail apps connect to `imap.` and `smtp.` of the address's own domain, and refuse a certificate without that name. So the
+hub has one certificate for each domain with mailboxes, for `mail.`, `imap.` and `smtp.`, and one for its own name. It
+shows the one that an app asks for. Other mail servers use only the MX, so that stays `mail.host` for every domain.
+
+The hub gets them itself with certbot, in a container that runs only for that moment, and keeps them in
+`/srv/mail/certs`. Let's Encrypt checks each name over port 80, so:
+
+1. Create the address records that `site-hosting needs` lists.
+2. **When the mail server has port 80 to itself,** leave out `port`, and open port 80.
+   **When an edge has port 80,** set a free `port`, and let the edge pass the check on:
+
+   ```yaml
+   acme_passthrough:
+     - url: http://127.0.0.1:8402 # or the mail server's address on a private network
+       labels: [mail, imap, smtp]
+   ```
+
+   Deploy the edge before you install the hub.
+   [More about this setting](../edge/README.md#certificates-that-another-service-gets-itself).
+3. Run `mail install`. It gets what is missing, and deletes the certificates of domains that left the inventory. When one
+   domain fails, the others go on, and it exits 1.
+
+To try it without using up Let's Encrypt's limits, first set `server:
+https://acme-staging-v02.api.letsencrypt.org/directory`. Apps don't trust those certificates. Take the line out and run
+`mail install` again to replace them all.
+
+`site-hosting-mail-certs.timer` renews twice a day, which does nothing until a certificate is in its last third. Then it
+looks at what the hub really shows on ports 993 and 465. It mails `warn_to`, at most once a day, when a renewal failed or a
+certificate has under 21 days left. That mail starts inside the hub, so it goes out even when a certificate has expired.
+Run it by hand with `sudo site-hosting mail certs`.
+
+**The edge's certificate instead:** a hub on the edge's server can show one certificate from the edge's store, for one
+name or a wildcard. Apps must then use that name:
+
+```yaml
+mail:
+  certificate: { volume: site-edge_traefik-letsencrypt, file: acme-le-dns-cloudflare.json, domain: example.com }
+```
+
+To change to `acme` later, replace the line and run `mail install`. The hub keeps the old certificate until it has one for
+its own name.
 
 ## 5. Check
 
@@ -162,7 +208,8 @@ site-hosting mail check --config sites.yaml --secrets secrets.yaml [domain ...]
 ```
 
 It changes nothing, and needs no sudo for a user in the group `docker`. For each domain it compares the mailboxes, the
-catch-all and the relay route with the inventory. It asks public DNS for the MX, SPF and DMARC records, and the relay for
+catch-all and the relay route with the inventory. It looks at the certificates that the hub shows. It asks public DNS for the addresses and the
+MX, SPF and DMARC records, and the relay for
 DKIM, the return path and the month's usage. It names each record that is missing. It exits 1 when something differs, and 2
 when something couldn't be checked.
 
@@ -177,8 +224,8 @@ has every run.
 
 | Path | What |
 | --- | --- |
-| `/srv/mail` | The hub, for root only: `config` (password hashes, aliases, relay logins), `mail-data`, `mail-state` (the queue), `mail-logs`, and `compose.yaml` |
+| `/srv/mail` | The hub, for root only: `config` (password hashes, aliases, relay logins), `mail-data`, `mail-state` (the queue), `mail-logs`, `certs` (certificates and their keys), and `compose.yaml` |
 | `/etc/site-hosting/mail.json` | What the last install wrote, without secrets |
-| `/etc/systemd/system/site-hosting-mail-watch.*` | The timer |
+| `/etc/systemd/system/site-hosting-mail-*` | The timers: stuck mail, and certificates |
 
 Back up `config` and `mail-data`. To stop the hub: `sudo docker compose -f /srv/mail/compose.yaml stop`.

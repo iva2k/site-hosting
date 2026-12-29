@@ -5,3 +5,5 @@ smtp_generic_maps = texthash:/tmp/docker-mailserver/postfix-generic.cf
 # smtp_tls_security_level = encrypt takes any certificate, and it sets that line again whenever a relay file changes;
 # this policy overrides it for every destination, and everything that leaves the hub goes to a relay.
 smtp_tls_policy_maps = static:secure
+# The certificate for each name that a mail app asks for. "site-hosting mail certs" writes the list and reloads.
+tls_server_sni_maps = texthash:/tmp/docker-mailserver/postfix-sni.cf

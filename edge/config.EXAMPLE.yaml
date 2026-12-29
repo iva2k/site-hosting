@@ -80,7 +80,7 @@ acme:
 #
 # acme_passthrough:
 #   - url: http://127.0.0.1:8402
-#     labels: [imap, smtp]
+#     labels: [mail, imap, smtp]
 #   - url: http://192.168.1.60:8080
 #     hosts: [calls.example.com]
 

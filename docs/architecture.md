@@ -1,9 +1,8 @@
 # Architecture
 
 Status: decided on 2026-12-29 ([#097]). [#103] to [#105] bring in the core, the parts edge and web, and the inventory
-with several servers. [#098] brings in the mail part. A certificate per mail domain (`mail certs`) comes with [#106]; until
-then the hub presents one from the edge's store, which `mail.certificate` names. `address` and `port` of a web server come
-with [#100], and until then the inventory refuses them as unknown.
+with several servers. [#098] brings in the mail part, and [#106] its certificates. `address` and `port` of a web
+server come with [#100], and until then the inventory refuses them as unknown.
 
 A domain usually needs a website and mail, often on different servers. The package has three parts, and each server
 installs only the ones it needs and holds only their secrets.
@@ -76,7 +75,8 @@ mail:
   server: mail1
   host: mail.example.com # the MX of every domain
   relay: relay1 # a domain can name another one
-  warn_to: you@example.org # gets a mail when messages are stuck
+  warn_to: you@example.org # gets a mail when messages are stuck or a certificate runs out
+  acme: { email: you@example.org, port: 8402 } # the hub's own certificates; the edge passes the check on to the port
   accounts:
     - { address: alerts@example.com, relay: relay1 } # logins that aren't a domain's mailboxes, such as a server's alerts
 
@@ -96,6 +96,7 @@ relays:
   primary domain's servers.
 - A relay can have a `sender`, the only address that it sends as. The hub then rewrites the sender, so only `accounts`
   can use it. [mail-setup.md](mail-setup.md) explains every field.
+- `certificate` instead of `acme` shows one certificate from the store of an edge on the same server, as hubs did before.
 - There is one mail hub. A second one would be a new field on the domain, which breaks nothing.
 - Refused, with the line number: `server` next to `servers`, an unknown server or relay, a server without the part that
   a domain needs, a domain that doesn't say which of several servers it uses, and more domains on a relay than it allows.
@@ -124,6 +125,7 @@ relays:
 
 - An address record names a server, since the package doesn't know public addresses. `A` stands for `AAAA` too, where the
   server has IPv6. In an inventory with a single `server`, its name is `server`.
+- `from` is `any`, or `edge` for a port that only the edge's server needs to reach.
 - Port 22 stands for the server's SSH port, which GitHub uses to deploy sites.
 - The DKIM and return-path records come from the relay, which makes them up. `mail check` reads them from its API and
   shows them; without an API the operator copies them.
@@ -158,7 +160,7 @@ No command is renamed, and none gets a second name.
 | --- | --- |
 | `/srv/mail` (or `mail.directory`) | mail, accounts, relay files and certificates; root only |
 | `/etc/site-hosting/mail.json` | the record of the files that the package wrote |
-| `site-hosting-mail-*.timer` | warn about stuck mail and, with [#106], renew certificates |
+| `site-hosting-mail-*.timer` | warn about stuck mail, and renew certificates |
 
 A hub that exists already is taken over in place: the same folder, accounts and passwords.
 
