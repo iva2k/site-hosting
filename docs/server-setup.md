@@ -33,7 +33,7 @@ page unless you supply `--page FILE` or the installed page still matches its rec
 After Apache accepts the changes, the installer saves the port and SHA-256 hashes of the files it manages
 in `/etc/apache2/site-hosting.json` (root-owned, readable by everyone). It updates unchanged files on later
 installs. With a missing or damaged record it keeps unknown files. Releases 1.0.0 and 1.1.0 wrote no record.
-The first install recognizes their unedited files and updates them, also when it changes the pages or the port.
+The installer recognizes exact copies of their files even if a later install recorded only some of them.
 
 `install`, `status` and `test` use `--port`, then the recorded port, then 880. With no valid record and a
 parking vhost on a different port, pass `--port` explicitly. Changing the port keeps the old listener.

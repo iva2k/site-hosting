@@ -468,6 +468,35 @@ class Status(unittest.TestCase):
         self.assertEqual(self.status(), 0)
         self.assertNotIn("is missing", self.log.getvalue())
 
+    def test_legacy_files_next_to_a_partial_record(self):
+        apache.RECORD.unlink()
+        apache.PARK.write_text("operator vhost")
+        robots = apache.PAGE.with_name("robots.txt")
+        self.assertEqual(self.install(), apache.KEPT)
+        for path in (apache.PARK, apache.PAGE, robots):
+            self.assertNotIn(path.name, apache.read_record().hashes)
+        template = self.root / "template.html"
+        template.write_text("new release")
+        with patch.object(apache, "resource", return_value=template):
+            self.assertEqual(self.install(reinstall=["000-parking.conf"]), 0)
+        self.assertEqual(apache.PAGE.read_text(), "new release")
+        for path in (apache.PARK, apache.PAGE, robots):
+            self.assertEqual(apache.read_record().hashes[path.name], apache.digest(path.read_text()))
+        config = self.root / "sites.yaml"
+        config.write_text("server: {host: server, parking: welcome}\ndomains: [{name: reserved.test}]")
+        (self.root / "welcome.html").write_text("welcome")
+        self.assertEqual(self.install(config=str(config), pages=self.root), 0)
+        self.assertEqual(apache.PAGE.read_text(), "welcome")
+
+    def test_legacy_texts_with_a_different_recorded_hash(self):
+        record = apache.read_record()
+        for template in (apache.OLD_VHOST, apache.OLD_VHOST_1_1):
+            text = template.format(port=8880, root=apache.PAGE.parent, page=apache.PAGE)
+            self.assertTrue(apache.owned(record, apache.PARK, text))
+            self.assertFalse(apache.owned(record, apache.PARK, text + "# edited\n"))
+        self.assertTrue(apache.owned(record, apache.PAGE, apache.OLD_PAGE))
+        self.assertFalse(apache.owned(record, apache.PAGE, apache.OLD_PAGE + "edited"))
+
     def test_hints_replace_edited_vhost_and_page(self):
         config = self.root / "sites.yaml"
         config.write_text("server: {host: server, parking: welcome}\ndomains: [{name: reserved.test}]")

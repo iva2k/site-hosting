@@ -142,9 +142,9 @@ def digest(text):
 
 
 def owned(record, path, old):
-    """Whether we wrote this file: as recorded, or without a record exactly as 1.0.0 or 1.1.0 did."""
-    if record:
-        return record.hashes.get(path.name) == digest(old)
+    """A partial record can sit next to untouched files from 1.0.0 or 1.1.0."""
+    if record and record.hashes.get(path.name) == digest(old):
+        return True
     if path == PARK:
         return any(
             old == vhost.format(port=port, root=PAGE.parent, page=PAGE)
