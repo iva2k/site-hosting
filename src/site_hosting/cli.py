@@ -3,15 +3,18 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from . import agents, apache, login, operations, version_label
+from . import agents, apache, edge_needs, login, operations, version_label, web_server
 from .checks import check
 from .edge_deploy import main as deploy_edge
 from .remote import remote
+from .server import server_step
+from .session import session
 from .sites import DEFAULT, load
 from .web_server import web_step
 
@@ -27,6 +30,35 @@ def main() -> int:
 def edge(diff_only: bool = False) -> int:
     """edge deploy and edge diff, also for edge/deploy.py. The edge and the web part meet only here."""
     return deploy_edge(diff_only, web_step)
+
+
+def install(options) -> int:
+    """The server step for the parts that the inventory gives a server."""
+    if options.server_ref and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*", options.server_ref):
+        raise ValueError("invalid server ref")
+    inventory = load(options.config)
+    if options.name is None:
+        server = inventory.server
+    else:
+        server = inventory.servers[inventory.named(options.name)]
+        if inventory.single and options.name not in (server["host"], server["ssh"]):
+            raise ValueError(f"no server {options.name} in the inventory. It has {server['ssh']}")
+    steps = [web_step()] if inventory.single or "web" in server["parts"] else []
+    with session(server["ssh"], options.identity, options.port) as login:
+        return server_step(login, steps, directory=server["directory"], server_ref=options.server_ref)
+
+
+def needs(inventory) -> dict:
+    servers: dict[str, dict] = {
+        name: {"host": server["host"], "ports": []} for name, server in inventory.servers.items()
+    }
+    dns = []
+    for part in (edge_needs, web_server):
+        ports, records = part.needs(inventory)
+        for name, wanted in ports.items():
+            servers[name]["ports"] += wanted
+        dns += records
+    return {"version": 1, "servers": servers, "dns": dns}
 
 
 def named(parser):
@@ -59,6 +91,8 @@ def run() -> int:
     health.add_argument("--server", help="run on this SSH host")
     health.add_argument("--json", action="store_true")
     named(health)
+    wants = commands.add_parser("needs", help="List the ports and DNS records that the parts need, as JSON")
+    wants.add_argument("--config", default=DEFAULT, help="inventory file or -")
     notes = commands.add_parser("agents", help="Refresh AGENTS.md with operator notes")
     notes.add_argument("root", type=Path)
     notes.add_argument("--server-notes", required=True, type=Path)
@@ -110,8 +144,14 @@ def run() -> int:
             help="replace changed files by name (omit names for all settings, keeping a custom page)",
         )
         action.add_argument("--restart", action="store_true", help=argparse.SUPPRESS)
-    machine = commands.add_parser("server", help="Manage SSH access")
+    machine = commands.add_parser("server", help="Manage SSH access and set servers up")
     access = machine.add_subparsers(dest="action", required=True)
+    setup = access.add_parser("install", help="Install what a server's parts need, from this workstation")
+    setup.add_argument("name", nargs="?", help="server in the inventory (default: its only one)")
+    setup.add_argument("--config", default=DEFAULT, help="inventory file or -")
+    setup.add_argument("--server-ref", help="release tag, branch or full commit (default: package release)")
+    setup.add_argument("-p", "--port", type=int, help="SSH port")
+    setup.add_argument("-i", "--identity", help="SSH private key file")
     for name in ("init", "status"):
         task = access.add_parser(name, help="Set up SSH login" if name == "init" else "Test SSH login")
         task.add_argument("name", help="SSH host alias")
@@ -120,6 +160,11 @@ def run() -> int:
         task.add_argument("--user")
         task.add_argument("-i", "--identity")
     options = parser.parse_args(args)
+    if options.command == "server" and options.action == "install":
+        return install(options)
+    if options.command == "needs":
+        print(json.dumps(needs(load(options.config)), indent=2))
+        return 0
     if options.command == "server":
         return login.manage(options)
     if options.command == "apache":

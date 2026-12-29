@@ -65,6 +65,7 @@ import sys
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 from . import edge_diff, resource
 from .ask import ask_yes
@@ -89,11 +90,13 @@ from .edge_render import (
     effective_tls_for_entry,
     load_config,
     normalize_apache_domains_config,
+    normalize_url,
     render_compose,
 )
 from .edge_upload import build_unified_deploy_script
 from .server import SITE_HOSTING_DIR, Step, server_step
 from .session import session
+from .sites import Inventory, load
 from .ssh import SshTools, find_tools, repair_console_output, run_streaming_ssh, ssh_args, ssh_command_hint
 
 HERE = resource("edge")
@@ -284,7 +287,7 @@ def main(diff_only: bool = False, web_step: Callable[[str], Step] | None = None)
     parser.add_argument(
         "--no-server",
         action="store_true",
-        help=f"skip the server step (packages, Apache's modules and port, {SITE_HOSTING_DIR}); deploy the edge alone",
+        help=f"skip the server step (packages, {SITE_HOSTING_DIR}, and Apache's modules and port on a server with web); deploy the edge alone",
     )
     parser.add_argument(
         "--server-only",
@@ -392,8 +395,6 @@ def main(diff_only: bool = False, web_step: Callable[[str], Step] | None = None)
     if diff_only and (args.list or args.forget or args.server_only or args.render_only):
         parser.error("diff takes only a server and rendering options")
     if args.sites is not None:
-        from site_hosting.sites import load
-
         if args.sites == "":
             parser.error("--sites needs an inventory file or - for stdin")
         args.inventory = load(args.sites).narrow("edge", args.ssh_target)
@@ -454,6 +455,28 @@ def main(diff_only: bool = False, web_step: Callable[[str], Step] | None = None)
     return rc
 
 
+def check_backend(inventory: Inventory, config: dict) -> None:
+    """The edge sends all its domains to one Apache: its own, or the one that apache.url names."""
+    here = next(iter(inventory.servers))
+    other = {d.web_server: d.name for d in inventory.domains.values() if d.web_server != here}
+    if not other:
+        return
+    used = {d.web_server for d in inventory.domains.values()}
+    if len(used) > 1:
+        raise SystemExit(
+            f"The websites of {here}'s domains are on several servers ({', '.join(sorted(map(str, used)))}), "
+            "and the edge can't send them to more than one yet."
+        )
+    server, domain = next(iter(other.items()))
+    url = config_get(config, "apache.url")
+    if not url or urlparse(normalize_url(str(url))).hostname in ("localhost", "127.0.0.1", "::1"):
+        raise SystemExit(
+            f"{domain}'s website isn't on {here}"
+            + (f" but on {server}" if server else "")
+            + ": set apache.url in the edge config to where the edge reaches it."
+        )
+
+
 def deploy_one(args: argparse.Namespace) -> int:
     """Deploy one server: key login, the server step, then the edge."""
     if args.render_only is not None:
@@ -484,6 +507,7 @@ def deploy_one(args: argparse.Namespace) -> int:
     # Recorded with the server, so a bare deploy.py uses the same config.
     args.config = config_path
     if getattr(args, "inventory", None):
+        check_backend(args.inventory, config)
         config.setdefault("apache", {})["domains"] = [d.edge() for d in args.inventory.domains.values()]
 
     if args.render_only is not None:
@@ -509,11 +533,13 @@ def deploy_one(args: argparse.Namespace) -> int:
         args.identity = login.identity
         if not args.no_server:
             inventory = getattr(args, "inventory", None)
+            web = args.web_step and (not inventory or inventory.has(next(iter(inventory.servers)), "web"))
             rc = server_step(
                 login,
-                [args.web_step(apache_listen(config))] if args.web_step else [],
+                [args.web_step(apache_listen(config))] if web else [],
                 directory=inventory.server["directory"] if inventory else SITE_HOSTING_DIR,
                 server_ref=args.server_ref,
+                otherwise=", or pass --no-server to deploy the edge alone",
             )
             if rc != 0:
                 return rc

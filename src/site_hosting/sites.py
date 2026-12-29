@@ -90,6 +90,9 @@ class Inventory:
             raise ValueError("the inventory has several servers")
         return next(iter(self.servers.values()))
 
+    def has(self, name: str, part: str) -> bool:
+        return self.single or part in self.servers[name]["parts"]
+
     def named(self, name: str) -> str:
         """The server with this name or SSH alias."""
         if self.single:

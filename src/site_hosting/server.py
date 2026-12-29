@@ -70,7 +70,7 @@ inspect() {
     fi
   fi
   if ! command -v apt-get >/dev/null || ! command -v dpkg-query >/dev/null; then
-    echo "error: no apt-get: this step knows Debian and Ubuntu only. Set the server up by hand (docs/server-setup.md) and pass --no-server"
+    echo "error: no apt-get: this step knows Debian and Ubuntu only. Set the server up by hand (docs/server-setup.md)"
     return
   fi
   missing=$(missing_packages)
@@ -297,6 +297,7 @@ def server_step(
     *,
     directory: str = SITE_HOSTING_DIR,
     server_ref: str | None = None,
+    otherwise: str = "",
 ) -> int:
     """Bring the server up to date for its parts; return the exit code.
 
@@ -305,6 +306,7 @@ def server_step(
     update of the checkout, the incoming commits with their diff, then
     applies everything as root once the operator says yes. Declining leaves
     the server as it is and returns 0, so the edge deploy goes on.
+    ``otherwise`` is what the operator can do instead of a fix.
     """
     titles = ", ".join(["packages", *(step.title for step in steps), directory])
     print(f"\n=== Server: {titles} ===")
@@ -322,7 +324,7 @@ def server_step(
         return 1
     print_server_lines(report)
     if any(kind == "error" for kind, _ in report.lines):
-        print("\n  Fix the FAIL lines above, or pass --no-server to deploy the edge alone.", file=sys.stderr)
+        print(f"\n  Fix the FAIL lines above{otherwise}.", file=sys.stderr)
         return 1
     todo = [msg for kind, msg in report.lines if kind == "plan"]
     if not todo:

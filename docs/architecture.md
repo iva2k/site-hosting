@@ -105,6 +105,7 @@ relays:
   "version": 1,
   "servers": {
     "mail1": {
+      "host": "mail1.example.com",
       "ports": [{ "port": 993, "protocol": "tcp", "from": "any", "part": "mail" }],
       "secrets": ["relay1-password", "relay1-api"]
     }
@@ -116,7 +117,9 @@ relays:
 }
 ```
 
-- An address record names a server, since the package doesn't know public addresses.
+- An address record names a server, since the package doesn't know public addresses. `A` stands for `AAAA` too, where the
+  server has IPv6. In an inventory with a single `server`, its name is `server`.
+- Port 22 stands for the server's SSH port, which GitHub uses to deploy sites.
 - The DKIM and return-path records come from the relay, which makes them up. `mail check` reads them from its API and
   shows them; without an API the operator copies them.
 
@@ -138,7 +141,9 @@ No command is renamed, and none gets a second name.
 - `server install NAME --config FILE` runs from the workstation. It installs the packages and the checkout for the parts
   that the inventory gives that server. On a server with web it installs Apache's settings too.
 - `edge deploy` still does the server step first on a server that has both edge and web, so a deploy there stays one
-  command. On a server without web it leaves Apache alone.
+  command. On a server without web it leaves Apache alone. The edge can
+  send its domains to one Apache only, until [#100]: its own, or the one that `apache.url` in the edge config names. It
+  refuses anything else.
 - The mail commands run on the mail server with sudo, as `apache` does. Beside those above: `mail certs`,
   `mail mailbox` and `mail alias`.
 

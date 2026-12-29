@@ -32,6 +32,8 @@ With several servers, write `servers` instead of `server`: a name for each, with
 (Traefik) and `web` (Apache). Where several servers have a part, a domain says which it uses with `web: NAME` or
 `edge: NAME`. An alias has its primary domain's servers. [docs/architecture.md](docs/architecture.md#the-inventory)
 shows an example. A command that runs on one of several web servers takes `--as NAME`; `--server` passes it on.
+`site-hosting server install NAME` sets up one server for its parts, and `site-hosting needs` lists the ports and DNS
+records they need. See [Once per server](docs/server-setup.md#once-per-server).
 Use `alias_of` for redirects and `www: false` for a single hostname.
 For parked names, set `server.parking` for the fallback or `parking` on an individual primary domain
 without a site. Aliases use their primary domain's choice. See [Parking pages](docs/server-setup.md#parking-pages)
@@ -70,6 +72,7 @@ keys in your SSH agent before using batch commands.
 | [`examples/starter/`](examples/starter/README.md) | `new-site.py` and its template: a new site repo with its page, vhost conf, deploy and live check workflows, AGENTS.md and a backlog of the launch steps |
 | [`examples/AGENTS.md`](examples/AGENTS.md) | Instructions for coding agents in site repos: the shared part above its "This server" marker, which each site repo keeps unchanged and completes with its own server section |
 | [`docs/server-setup.md`](docs/server-setup.md) | Server prerequisites, adding a site or a second tree, key rotation, what a deploy key can do, troubleshooting |
+| [`docs/architecture.md`](docs/architecture.md) | The parts (edge, web, mail) and their shared core, the inventory with several servers, and what is planned |
 | [`edge/`](edge/README.md) | The edge: Traefik with Let's Encrypt (HTTP-01 and DNS-01), routes to Apache and LAN hosts, and `deploy.py`, which sets up the server over SSH (key login, packages, Apache's port, `/opt/site-hosting`) and then renders and pushes the edge from an instance config (`--config`, `--env-file`) |
 
 ## How it fits together

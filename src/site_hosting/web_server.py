@@ -3,8 +3,13 @@
 import shlex
 
 from .server import Step
+from .sites import Inventory
 
-DEFAULT_LISTEN = "127.0.0.1:880"
+# Without a listen address: the port installed before, else 880.
+INSTALLED_LISTEN = r"""
+LISTEN=127.0.0.1:$(sed -nE 's/^ *"port": ([0-9]+),?$/\1/p' /etc/apache2/site-hosting.json 2>/dev/null)
+if [ "$LISTEN" = 127.0.0.1: ]; then LISTEN=127.0.0.1:880; fi
+"""
 
 SCRIPT = r"""
 MODULES="headers rewrite remoteip deflate expires"
@@ -93,6 +98,17 @@ web_install() {
 """
 
 
-def web_step(listen: str = DEFAULT_LISTEN) -> Step:
+def web_step(listen: str | None = None) -> Step:
     """Apache's setup. ``listen`` (127.0.0.1:<port>) is where the edge sends the sites' requests."""
-    return Step("web", "Apache's port", "apache2 git rsync", f"LISTEN={shlex.quote(listen)}{SCRIPT}")
+    start = f"LISTEN={shlex.quote(listen)}" if listen else INSTALLED_LISTEN
+    return Step("web", "Apache's port", "apache2 git rsync", start + SCRIPT)
+
+
+def needs(inventory: Inventory) -> tuple[dict[str, list], list]:
+    """The open ports of each server, and the DNS records. GitHub deploys the sites over SSH."""
+    used = {domain.web_server for domain in inventory.domains.values() if domain.site}
+    return {
+        name: [{"port": 22, "protocol": "tcp", "from": "any", "part": "web"}]
+        for name in inventory.servers
+        if name in used
+    }, []
