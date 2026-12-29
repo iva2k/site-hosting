@@ -186,7 +186,7 @@ Closed 2026-12-28 by the user with [#077]: the inventory ended the guessing in `
 
 ## Todo
 
-### [Sprint13 2026-1228] [TO_REVIEW 087] Apache: one tool for the server level, with the client's own parking pages
+### [Sprint13 2026-1228] [TO_REVIEW 088] Apache: one tool for the server level, with the client's own parking pages
 
 Decided 2026-12-28 by the user: this package manages Apache's port, status page and parking page alone, so that a client needs no Apache scripts of its own. It brings a default parking page, which a client can replace for all names or for single ones. [#065] and [#066] are follow-ups from the Sprint12 review of 2026-12-28. Nothing here blocks Sprint12.
 
@@ -220,7 +220,7 @@ Two releases belong to this sprint, each a step of the user's: [#069] publishes 
 
 * [x] 087 | P2 | [BUG] Convert `ports.conf` next to an operator's vhost for `*` or port 80. #### Found 2026-12-28 in the review of this sprint. Since [#065], `apache install` left `ports.conf` alone without a word when a kept `000-parking.conf` didn't name the requested port, also with `--reinstall ports.conf`. With `<VirtualHost *>` or `*:80`, `Listen 80` stayed, so the edge could not take port 80. 1.1.0 converted the file. RESULT 2026-1228: Only a vhost on another port than 80 keeps `ports.conf`, and then `install` says so. `--reinstall ports.conf` always applies. A unit test covers seven combinations of addresses and options. Checked with unit tests, Ruff, mypy, ShellCheck, actionlint, the release and wheel tests and the Docker server suite, all passed. | 065, 086
 
-* [ ] 088 | P3 | [DOCS] Say how to change Apache's port without a break. #### Found 2026-12-28 in the review of this sprint. `docs/server-setup.md` promised a move without a break, but since [#065] the server step removes the `Listen` it added before the edge uses the new port. Removing it later is [#089]. | 065, 087
+* [x] 088 | P3 | [DOCS] Say how to change Apache's port without a break. #### Found 2026-12-28 in the review of this sprint. `docs/server-setup.md` promised a move without a break, but since [#065] the server step removes the `Listen` it added before the edge uses the new port. Removing it later is [#089]. RESULT 2026-1228: The section says to delete the `# Added by site-hosting` comment first, which keeps the old `Listen`, and to drop that line by hand at the end. Checked with unit tests, Ruff, mypy, ShellCheck, actionlint, the release and wheel tests and the Docker server suite, all passed. | 065, 087
 
 * [ ] 071 | P3 | [HUMAN] Release 1.2.0, with this sprint's work. #### After the sprint's pull request, which also sets the version to 1.2.0, is merged. As [#069]. / CMD: `git fetch -q origin && git grep -q '^version = "1.2.0"' origin/main -- pyproject.toml && run=$(gh workflow run ci.yml --ref main -f target=pypi) && bash .github/scripts/watch-release.sh "$run"` / CHECK: `git ls-remote --exit-code origin refs/tags/v1.2.0 && curl -sf -o /dev/null https://pypi.org/pypi/iva2k-site-hosting/1.2.0/json` | 065, 066, 067, 068, 069, 070, 080, 083, 084, 085, 086, 087, 088
 

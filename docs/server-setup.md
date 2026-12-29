@@ -115,6 +115,10 @@ every site's vhost with both ports (`<VirtualHost *:8080 *:880>`); set the edge 
 `http://127.0.0.1:880` and deploy the edge; then drop 8080 from `ports.conf` and the vhosts. The edge's server step
 keeps whichever port `apache.url` names.
 
+Before moving to another port, look at `ports.conf`. If the old `Listen` has the comment `# Added by site-hosting`
+above it, delete that comment line. Otherwise the server step, which runs before the edge deploy, removes the old
+`Listen`, and every site answers 502 until the edge uses the new port. Drop the old `Listen` by hand at the end.
+
 ### 2. Put the scripts on the server
 
 The repo is public, so a plain clone works:
