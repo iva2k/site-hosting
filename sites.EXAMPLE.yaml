@@ -4,6 +4,11 @@ server:
   directory: /opt/site-hosting
   edge_dir: ~/site-edge
   # parking: welcome  # welcome.html for unknown and parked names
+# With several servers, write this instead of server. A domain then names its server with web: or edge: where several
+# have the part.
+# servers:
+#   main: {host: example.com, ssh: example, parts: [edge, web]}
+#   web1: {host: web1.example.com, parts: [web]}
 domains:
   - name: example.com
     tls_mode: http-01

@@ -29,6 +29,15 @@ def edge(diff_only: bool = False) -> int:
     return deploy_edge(diff_only, web_step)
 
 
+def named(parser):
+    parser.add_argument(
+        "--as",
+        dest="server_name",
+        metavar="NAME",
+        help="this server's name in an inventory where several servers have the part web",
+    )
+
+
 def run() -> int:
     args = sys.argv[1:]
     if args[:2] in (["edge", "deploy"], ["edge", "diff"]):
@@ -49,6 +58,7 @@ def run() -> int:
     health.add_argument("--only", help="comma-separated cert,names,headers,vhost,deploy")
     health.add_argument("--server", help="run on this SSH host")
     health.add_argument("--json", action="store_true")
+    named(health)
     notes = commands.add_parser("agents", help="Refresh AGENTS.md with operator notes")
     notes.add_argument("root", type=Path)
     notes.add_argument("--server-notes", required=True, type=Path)
@@ -64,6 +74,7 @@ def run() -> int:
         task.add_argument("--server", help="run on this SSH host")
         task.add_argument("--json", action="store_true", help="non-interactive JSON result")
         task.add_argument("--config", default=DEFAULT, help="inventory file or -")
+        named(task)
         if name == "apply-conf":
             task.add_argument("domains", nargs="*")
             task.add_argument("--shared", action="store_true")
@@ -78,6 +89,7 @@ def run() -> int:
     for name in ("install", "status", "test"):
         action = actions.add_parser(name, help=name + " Apache settings")
         action.add_argument("--port", type=int, help="Apache port (default: installed port, else 880)")
+        named(action)
         if name == "test":
             action.add_argument("--config", default=DEFAULT, help="inventory file or - (default: %(default)s)")
             continue
@@ -133,15 +145,23 @@ def local(options):
     if options.command == "apply-conf" and options.shared:
         return operations.apply(None, options.domains, True)
     inventory = load(options.config)
+    if options.command in ("apply-conf", "plan", "add", "new-key") or getattr(options, "server_name", None):
+        inventory = inventory.narrow("web", options.server_name)
     if options.command == "apply-conf":
         return operations.apply(inventory, options.domains)
     if options.command in ("plan", "add", "new-key"):
         return operations.execute(inventory, options)
     if options.command == "check":
         return check(inventory, options.domains, options.only, options.json)
-    print("Server", inventory.server)
+    for name, server in inventory.servers.items():
+        print("Server", *([] if inventory.single else [name]), server)
     for d in inventory.domains.values():
+        where = [] if inventory.single else [f"edge={d.edge_server} web={d.web_server}"]
         print(
-            " ".join(d.names), d.tls_mode or "default", d.dns_provider or "", d.alias_of or d.site or "no site yet"
+            " ".join(d.names),
+            d.tls_mode or "default",
+            d.dns_provider or "",
+            d.alias_of or d.site or "no site yet",
+            *where,
         )
     return 0

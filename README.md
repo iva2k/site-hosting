@@ -28,6 +28,10 @@ Copy [sites.EXAMPLE.yaml](sites.EXAMPLE.yaml) to /etc/site-hosting/sites.yaml, o
 The list belongs to whoever runs `site-hosting`: write it by hand, or generate it from your own data and pass it to
 each command that needs it. A command never guesses names, so `site-hosting apache test` stops without a list.
 `server.host` is the SSH host GitHub reaches. `ssh` selects a workstation alias.
+With several servers, write `servers` instead of `server`: a name for each, with the same fields and its `parts`, `edge`
+(Traefik) and `web` (Apache). Where several servers have a part, a domain says which it uses with `web: NAME` or
+`edge: NAME`. An alias has its primary domain's servers. [docs/architecture.md](docs/architecture.md#the-inventory)
+shows an example. A command that runs on one of several web servers takes `--as NAME`; `--server` passes it on.
 Use `alias_of` for redirects and `www: false` for a single hostname.
 For parked names, set `server.parking` for the fallback or `parking` on an individual primary domain
 without a site. Aliases use their primary domain's choice. See [Parking pages](docs/server-setup.md#parking-pages)

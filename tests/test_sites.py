@@ -8,6 +8,16 @@ from site_hosting.sites import parse
 
 BASE = "server: {host: example.test}\ndomains:\n  - name: example.test\n"
 
+SERVERS = """servers:
+  both: {host: both.example.test, parts: [edge, web]}
+  web1: {host: web1.example.test, parts: [web], parking: soon}
+domains:
+  - {name: a.test, web: web1}
+  - {name: alias.test, alias_of: a.test}
+  - {name: b.test, web: both, parking: own}
+"""
+PLACED = {"a.test": ("both", "web1"), "alias.test": ("both", "web1"), "b.test": ("both", "both")}
+
 
 class Sites(unittest.TestCase):
     def test_bad(self):
@@ -47,6 +57,58 @@ class Sites(unittest.TestCase):
         site = parse(BASE + "    www: false\n    site: {repo: test/site, name: Example}").primary("example.test")
         self.assertEqual(site.names, ["example.test"])
         self.assertEqual(site.canonical, site.name)
+
+    def test_servers(self):
+        inv = parse(SERVERS)
+        self.assertEqual({d.name: (d.edge_server, d.web_server) for d in inv.domains.values()}, PLACED)
+        self.assertEqual(inv.servers["web1"]["ssh"], "web1.example.test")
+        self.assertNotIn("edge_dir", inv.servers["web1"])
+        web1 = inv.narrow("web", "web1.example.test")
+        self.assertEqual(list(web1.domains), ["a.test", "alias.test"])
+        self.assertEqual(web1.server["host"], "web1.example.test")
+        self.assertEqual(web1.parking(), {"*": "soon"})
+        self.assertEqual(inv.narrow("web", "both").parking(), {"b.test": "own", "www.b.test": "own"})
+        self.assertEqual(list(inv.narrow("edge").domains), list(PLACED))
+        for part, name, why in (
+            ("web", None, "several servers"),
+            ("web", "other", "no server other"),
+            ("edge", "web1", "does not have"),
+        ):
+            with self.assertRaisesRegex(ValueError, why):
+                inv.narrow(part, name)
+
+    def test_single_server_is_named_freely(self):
+        inv = parse(BASE)
+        self.assertIs(inv.narrow("edge", "me@anything"), inv)
+        self.assertEqual(inv.domains["example.test"].web_server, "server")
+
+    def test_bad_servers(self):
+        for old, new, why in (
+            ("servers:", "server: {host: x.test}\nservers:", "line 2: servers: use either"),
+            ("  web1:", "  Web1:", "line 3: Web1: malformed"),
+            ("[web]", "[mail]", "line 3: parts"),
+            ("[web]", "[]", "line 3: parts"),
+            ("[web]", "[web, web]", "line 3: parts"),
+            ("[web]", "web", "line 3: parts"),
+            (", parts: [web]", "", "line 3: parts: required"),
+            ("parking: soon", "edge_dir: x", "line 3: edge_dir"),
+            ("[edge, web]", "[edge], parking: soon", "line 2: parking"),
+            ("host: web1.example.test", "host: both.example.test", "line 3: web1: another server"),
+            ("web: web1", "web: web2", "line 5: web: unknown server web2"),
+            ("web: web1", "web: [web1, both]", "line 5: web: invalid"),
+            (", web: web1", "", "line 5: web: required"),
+            ("web: web1", "web: web1, edge: web1", "line 5: edge: server web1 does not have"),
+            ("alias_of: a.test", "alias_of: a.test, web: both", "line 6: web: an alias"),
+        ):
+            with self.subTest(new=new), self.assertRaisesRegex(ValueError, why):
+                self.assertIn(old, SERVERS)
+                parse(SERVERS.replace(old, new, 1))
+        with self.assertRaisesRegex(ValueError, "line 4: web: only with servers"):
+            parse(BASE + "    web: server")
+        with self.assertRaisesRegex(ValueError, "line 4: site: no server has the part web"):
+            parse(
+                "servers: {e: {host: e.test, parts: [edge]}}\ndomains:\n - name: a.test\n   site: {name: N, repo: a/b}"
+            )
 
     def test_render(self):
         with tempfile.TemporaryDirectory() as tmp:

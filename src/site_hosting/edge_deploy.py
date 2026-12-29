@@ -396,8 +396,9 @@ def main(diff_only: bool = False, web_step: Callable[[str], Step] | None = None)
 
         if args.sites == "":
             parser.error("--sites needs an inventory file or - for stdin")
-        args.inventory = load(args.sites)
-        args.ssh_target = args.ssh_target or args.inventory.server["ssh"]
+        args.inventory = load(args.sites).narrow("edge", args.ssh_target)
+        if not args.inventory.single or not args.ssh_target:
+            args.ssh_target = args.inventory.server["ssh"]
         args.remote_dir = args.remote_dir or args.inventory.server["edge_dir"]
     if args.env_file is not None and not args.env_file.exists():
         parser.error(f"--env-file {args.env_file} does not exist")

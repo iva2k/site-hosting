@@ -202,7 +202,7 @@ def parking_choices(options, previous):
         return previous
     if options.page:
         raise ValueError("--page cannot be used with --config. Use --pages DIR")
-    parking = load(options.config).parking()
+    parking = load(options.config).narrow("web", getattr(options, "server_name", None)).parking()
     if parking and not options.pages:
         raise ValueError("parking pages need --pages DIR with a NAME.html for each choice")
     return parking
@@ -312,6 +312,8 @@ def replacing(options, *paths):
     args = ["--port", str(options.port)]
     if options.config is not None:
         args += ["--config", options.config]
+        if getattr(options, "server_name", None):
+            args += ["--as", options.server_name]
         if options.pages:
             args += ["--pages", str(options.pages)]
     if options.page and (PAGE in paths or PARK in paths):
@@ -502,7 +504,7 @@ def listed(output, port):
 def inventory_for_test(options):
     """Every name of the inventory with its primary domain, after a name that nobody has."""
     try:
-        inventory = load(options.config)
+        inventory = load(options.config).narrow("web", getattr(options, "server_name", None))
     except FileNotFoundError:
         if options.config != DEFAULT:
             raise
