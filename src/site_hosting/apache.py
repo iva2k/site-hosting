@@ -240,6 +240,11 @@ def parking_files(options, previous, parking):
     return files
 
 
+def old_listeners(port, ports):
+    marked = re.findall("^" + re.escape(LISTENER_PREFIX) + r"(\d+)\n", ports, re.M)
+    return [int(old) for old in marked if int(old) != port]
+
+
 def settings(port, parking, remove_listen=None):
     ports = PORTS.read_text()
     ports = re.sub(r"(?im)^(\s*Listen\s+(?:\S+:)?80(?:\s+http)?[ \t]*)$", r"# \1", ports)
@@ -254,16 +259,8 @@ def settings(port, parking, remove_listen=None):
     elif f"127.0.0.1:{port}" not in found:
         print(f"Keeping Listen {', '.join(found)}, which other hosts may reach. The edge needs 127.0.0.1:{port}")
     # Keep unknown names off real sites on the old port until the edge has switched.
-    parking_ports = [port]
-    for old in re.findall("^" + re.escape(LISTENER_PREFIX) + r"(\d+)\n", ports, re.M):
-        if int(old) != port:
-            parking_ports.append(int(old))
-            print(
-                f"Keeping Listen 127.0.0.1:{old}. After the edge uses port {port}, run "
-                f"sudo site-hosting apache install --remove-listen {old}"
-            )
     return {
-        PARK: parking_config(parking_ports, parking or {}),
+        PARK: parking_config([port, *old_listeners(port, ports)], parking or {}),
         PORTS: ports,
         STATUS: "# Keep mod_status available without a public handler.\nExtendedStatus On\n",
         PAGE.with_name("robots.txt"): "User-agent: *\nDisallow: /\n",
@@ -445,21 +442,26 @@ def install(options, record=None):
     if link:
         print("Enable", PARK)
     save_record = proposed != record and (record is not None or not keep_port)
+    converted = PORTS in changed or PORTS.read_text("utf-8") == desired[PORTS]
+    result = KEPT * skipped
     if options.action == "status":
         if save_record and not (skipped or link or changed):
             print(f"{RECORD} is missing or out of date. Run apache install with the same options to write it")
         if custom_vhost:
             check_parking(options.port)
         record_work = save_record and (not skipped or proposed.parking != previous)
-        return 1 if link or changed or record_work else KEPT * skipped
-    apply_changes(
-        options,
-        changed,
-        link,
-        PORTS in changed or PORTS.read_text("utf-8") == desired[PORTS],
-        proposed if save_record else None,
-    )
-    return KEPT * skipped
+        if link or changed or record_work:
+            result = 1
+    else:
+        apply_changes(options, changed, link, converted, proposed if save_record else None)
+    # The edge previews this plan with status. An install must succeed before giving cleanup advice.
+    if converted and not keep_port:
+        for old in old_listeners(options.port, desired[PORTS]):
+            print(
+                f"Keeping Listen 127.0.0.1:{old}. After the edge uses port {options.port}, run "
+                f"sudo site-hosting apache install --remove-listen {old}"
+            )
+    return result
 
 
 def apply_changes(options, changed, link, converted, record):

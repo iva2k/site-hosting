@@ -533,6 +533,7 @@ class Status(unittest.TestCase):
         old = 880
         for port, files in ((8880, ["000-parking.conf"]), (8080, None)):
             self.assertEqual(self.install(port=port, reinstall=files), 0)
+            self.assertIn(f"--remove-listen {old}", self.log.getvalue())
             self.assertIn(f"<VirtualHost *:{port} *:{old}>", apache.PARK.read_text())
             self.assertEqual(apache.PORTS.read_text().splitlines().count("Listen 1234"), 1)
             self.assertIn(apache.listener(old), apache.PORTS.read_text())
@@ -557,6 +558,18 @@ class Status(unittest.TestCase):
         self.assertEqual(self.install(port=880), apache.KEPT)
         self.assertEqual(apache.PORTS.read_bytes(), before)
         self.assertEqual(apache.read_record().port, 8080)
+
+    def test_no_cleanup_hint_when_the_vhost_keeps_the_old_port(self):
+        apache.PARK.write_text("<VirtualHost *:880>\n</VirtualHost>\n")
+        before = apache.PORTS.read_bytes()
+        with patch.object(apache, "check_parking"):
+            self.assertEqual(self.status(port=8880), apache.KEPT)
+        self.assertNotIn("--remove-listen", self.log.getvalue())
+        self.assertEqual(self.install(port=8880), apache.KEPT)
+        self.assertIn(f"Keeping {apache.PORTS}", self.log.getvalue())
+        self.assertNotIn("--remove-listen", self.log.getvalue())
+        self.assertEqual(apache.PORTS.read_bytes(), before)
+        self.assertEqual(apache.read_record().port, 880)
 
     def test_unmanaged_listener_stays(self):
         apache.PORTS.write_bytes(b"Listen 127.0.0.1:880\n")
@@ -607,6 +620,7 @@ class Status(unittest.TestCase):
             self.assertRaisesRegex(OSError, "restart"),
         ):
             self.status(action="install", port=8880)
+        self.assertNotIn("--remove-listen", self.log.getvalue())
         self.assertEqual(before, {p: p.read_bytes() for p in before})
 
     def test_replace_page_only_by_name(self):

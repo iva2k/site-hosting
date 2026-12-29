@@ -249,6 +249,11 @@ from site_hosting.edge_server import build_server_script
 print(build_server_script(sys.argv[1], listen="127.0.0.1:" + sys.argv[2],
                           directory="/tmp/edge-server", server_ref="main"))' "$@" | bash
 }
+cp "$parking" /tmp/managed-parking.conf
+echo '# local edit' >>"$parking"
+server_step inspect 8880 >/tmp/plan
+if grep -Fq -- '--remove-listen' /tmp/plan; then exit 1; fi
+cp /tmp/managed-parking.conf "$parking"
 server_step inspect 8880 >/tmp/plan
 grep -F 'keeping Listen 127.0.0.1:880' /tmp/plan | grep -F -- '--remove-listen 880'
 server_step apply 8880
