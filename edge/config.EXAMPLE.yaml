@@ -68,6 +68,23 @@ acme:
   # dns_provider: cloudflare
 
 
+# Optional: pass the certificate checks (HTTP-01) for chosen names to another
+# service, which gets those certificates itself. For example a mail server
+# that runs certbot in standalone mode: names such as imap.example.com have no
+# website here. Only http://NAME/.well-known/acme-challenge/ is passed on.
+#
+# Each entry has a url and either hosts (exact names) or labels (the first
+# label, for any domain, so a new domain needs no edge deploy). The edge can't
+# get an HTTP-01 certificate for such a name itself, so a name that is also a
+# main or in the sans below is refused.
+#
+# acme_passthrough:
+#   - url: http://127.0.0.1:8402
+#     labels: [imap, smtp]
+#   - url: http://192.168.1.60:8080
+#     hosts: [calls.example.com]
+
+
 # dev1 named LAN target (typically a developer laptop or a service VM).
 # Public hostname is the one with a DNS A record pointing at the edge
 # host's public IP; URL is where Traefik forwards traffic from the LAN.
