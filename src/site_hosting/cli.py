@@ -9,7 +9,7 @@ import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from . import agents, apache, edge_needs, login, operations, version_label, web_server
+from . import agents, apache, edge_needs, login, mail_config, mail_hub, operations, version_label, web_server
 from .checks import check
 from .edge_deploy import main as deploy_edge
 from .remote import remote
@@ -43,7 +43,10 @@ def install(options) -> int:
         server = inventory.servers[inventory.named(options.name)]
         if inventory.single and options.name not in (server["host"], server["ssh"]):
             raise ValueError(f"no server {options.name} in the inventory. It has {server['ssh']}")
-    steps = [web_step()] if inventory.single or "web" in server["parts"] else []
+    name = next(key for key, value in inventory.servers.items() if value is server)
+    steps = [web_step()] if inventory.has(name, "web") else []
+    if inventory.has(name, "mail"):
+        steps.append(mail_config.mail_step())
     with session(server["ssh"], options.identity, options.port) as login:
         return server_step(login, steps, directory=server["directory"], server_ref=options.server_ref)
 
@@ -53,11 +56,13 @@ def needs(inventory) -> dict:
         name: {"host": server["host"], "ports": []} for name, server in inventory.servers.items()
     }
     dns = []
-    for part in (edge_needs, web_server):
+    for part in (edge_needs, web_server, mail_config):
         ports, records = part.needs(inventory)
         for name, wanted in ports.items():
             servers[name]["ports"] += wanted
         dns += records
+    if inventory.mail:
+        servers[inventory.mail["server"]]["secrets"] = mail_config.secret_names(inventory)
     return {"version": 1, "servers": servers, "dns": dns}
 
 
@@ -144,6 +149,45 @@ def run() -> int:
             help="replace changed files by name (omit names for all settings, keeping a custom page)",
         )
         action.add_argument("--restart", action="store_true", help=argparse.SUPPRESS)
+    hub = commands.add_parser("mail", help="Run the mail hub, on the mail server")
+    actions = hub.add_subparsers(dest="action", required=True)
+    for name, help_text in (
+        ("install", "Install or update the hub, or take over an existing one"),
+        ("status", "Show what install would change, and the hub's state"),
+        ("check", "Compare the domains' mail with the inventory, public DNS and the relays"),
+    ):
+        action = actions.add_parser(name, help=help_text)
+        action.add_argument(
+            "--config", default=DEFAULT, help="inventory file or - for stdin (default: %(default)s)"
+        )
+        action.add_argument("--secrets", metavar="FILE", help="private file with name: value lines")
+        if name == "check":
+            action.add_argument("domains", nargs="*")
+            action.add_argument("--resolver", default="1.1.1.1", help="DNS server to ask (default: %(default)s)")
+        else:
+            action.add_argument(
+                "--reinstall", nargs="*", metavar="NAME", help="replace changed files (all without a name)"
+            )
+    boxes = actions.add_parser("mailbox", help="Manage mailboxes").add_subparsers(dest="do", required=True)
+    boxes.add_parser("list")
+    for name in ("add", "password", "delete"):
+        action = boxes.add_parser(name)
+        action.add_argument("address")
+        if name == "add":
+            action.add_argument(
+                "--catch-all",
+                action=argparse.BooleanOptionalAction,
+                help="take the domain's other addresses too (default: only mail@, when nothing else does)",
+            )
+        if name == "delete":
+            action.add_argument("--delete-mail", action="store_true", help="delete its mail too")
+    others = actions.add_parser("alias", help="Manage aliases").add_subparsers(dest="do", required=True)
+    others.add_parser("list")
+    for name in ("add", "delete"):
+        action = others.add_parser(name)
+        action.add_argument("alias", help="an address, or @domain for all its other addresses")
+        action.add_argument("address", help="where the mail goes")
+    actions.add_parser("watch", help="Warn by mail about stuck mail (the timer runs this)")
     machine = commands.add_parser("server", help="Manage SSH access and set servers up")
     access = machine.add_subparsers(dest="action", required=True)
     setup = access.add_parser("install", help="Install what a server's parts need, from this workstation")
@@ -169,6 +213,8 @@ def run() -> int:
         return login.manage(options)
     if options.command == "apache":
         return apache.manage(options)
+    if options.command == "mail":
+        return mail_hub.manage(options)
     if options.command == "agents":
         return agents.update(options.root, options.server_notes, options.set, options.check)
     if getattr(options, "server", None):

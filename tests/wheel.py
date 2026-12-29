@@ -38,7 +38,7 @@ with tarfile.open(sdist) as source, zipfile.ZipFile(wheel) as archive:
     check_metadata(source.extractfile(prefix + "PKG-INFO").read())
     check_metadata(archive.read(next(n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))))
     paths = subprocess.check_output(
-        ["git", "ls-files", "edge", "examples", "scripts", "apache", "sites.EXAMPLE.yaml"], text=True
+        ["git", "ls-files", "edge", "examples", "scripts", "apache", "mail", "sites.EXAMPLE.yaml"], text=True
     )
     # A local build may have credentials and server records next to the edge templates.
     tracked = {name for name in paths.splitlines() if name.startswith("edge/")}

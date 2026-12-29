@@ -31,3 +31,11 @@ domains:
     # parking: soon  # soon.html overrides the server choice for this domain and its aliases
   - name: waiting.example.com
     alias_of: reserved.example.com
+    # mail: none  # or send-receive, or receive-only: docs/mail-setup.md
+# mail:
+#   host: mail.example.com  # the MX of every domain with mail
+#   relay: relay1
+#   warn_to: you@example.org
+#   certificate: {volume: site-edge_traefik-letsencrypt, file: acme-le-dns-cloudflare.json, domain: example.com}
+# relays:
+#   relay1: {host: smtp.example.org, port: 587, user: hub, secret: relay1-password}  # a name, never the password

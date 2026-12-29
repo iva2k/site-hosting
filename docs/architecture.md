@@ -1,8 +1,9 @@
 # Architecture
 
 Status: decided on 2026-12-29 ([#097]). [#103] to [#105] bring in the core, the parts edge and web, and the inventory
-with several servers. The mail part and its fields come with [#098], and `address` and `port` of a web server with [#100].
-Until then the inventory refuses them as unknown.
+with several servers. [#098] brings in the mail part. A certificate per mail domain (`mail certs`) comes with [#106]; until
+then the hub presents one from the edge's store, which `mail.certificate` names. `address` and `port` of a web server come
+with [#100], and until then the inventory refuses them as unknown.
 
 A domain usually needs a website and mail, often on different servers. The package has three parts, and each server
 installs only the ones it needs and holds only their secrets.
@@ -11,7 +12,7 @@ installs only the ones it needs and holds only their secrets.
 | --- | --- | --- |
 | **edge** | Traefik: website certificates, and a route to the server that has each site | `edge_*.py`, `edge/` |
 | **web** | Apache, site deploys, parking pages, the checks of a site | `apache.py`, `operations.py`, `checks.py`, `agents.py`, `web_server.py`, `scripts/` |
-| **mail** | A docker-mailserver hub: mailboxes, relays, a certificate per domain | new |
+| **mail** | A docker-mailserver hub: mailboxes, relays, a certificate per domain | `mail_*.py`, `mail/` |
 | **core** | What the parts share | below |
 
 ## Rules
@@ -34,7 +35,7 @@ Only what two parts really use. The rest of the working edge and Apache code sta
 | SSH: tools, key login, a script in one session | `ssh.py`, `session.py`, `login.py`, `remote.py` | the server step of every part |
 | Questions on the terminal | `ask.py` | all |
 | The server step: packages, and the checkout in `/opt/site-hosting`. A part adds its own setup with a `Step` | `server.py` | all |
-| Replace files with a diff, a backup and a rollback; write a record in one step | `files.py` | web, mail |
+| Show a diff, write a file or a record in one step. Web also uses the rollback | `files.py` | web, mail |
 
 The edge keeps its own way to compare and push files (`edge_diff.py`, `edge_upload.py`) and its list of deployed servers
 (`edge_records.py`): it works over SSH from the workstation, and nothing else does it like that. Apache's record keeps
@@ -75,6 +76,7 @@ mail:
   server: mail1
   host: mail.example.com # the MX of every domain
   relay: relay1 # a domain can name another one
+  warn_to: you@example.org # gets a mail when messages are stuck
   accounts:
     - { address: alerts@example.com, relay: relay1 } # logins that aren't a domain's mailboxes, such as a server's alerts
 
@@ -85,12 +87,15 @@ relays:
     user: hub
     secret: relay1-password # the secret's name, never its value
     max_domains: 5
+    spf: include:spf.example.org # optional: what the relay wants in the SPF record
     api: smtp2go # optional: check the domain at the relay
     api_secret: relay1-api
 ```
 
 - `web` and `edge` sit on the domain, not in `site`, because a parked domain needs a server too. An alias has its
   primary domain's servers.
+- A relay can have a `sender`, the only address that it sends as. The hub then rewrites the sender, so only `accounts`
+  can use it. [mail-setup.md](mail-setup.md) explains every field.
 - There is one mail hub. A second one would be a new field on the domain, which breaks nothing.
 - Refused, with the line number: `server` next to `servers`, an unknown server or relay, a server without the part that
   a domain needs, a domain that doesn't say which of several servers it uses, and more domains on a relay than it allows.
@@ -136,7 +141,7 @@ No command is renamed, and none gets a second name.
 | Server | `server install NAME` (new) | asks before each change | `server status` |
 | edge | `edge deploy` | `edge diff` | `check --only cert,names` |
 | web | `apache install` | `apache status` | `apache test`, `check` |
-| mail | `mail install` (new) | `mail status` (new) | `mail check` (new) |
+| mail | `mail install` | `mail status` | `mail check` |
 
 - `server install NAME --config FILE` runs from the workstation. It installs the packages and the checkout for the parts
   that the inventory gives that server. On a server with web it installs Apache's settings too.
@@ -153,7 +158,7 @@ No command is renamed, and none gets a second name.
 | --- | --- |
 | `/srv/mail` (or `mail.directory`) | mail, accounts, relay files and certificates; root only |
 | `/etc/site-hosting/mail.json` | the record of the files that the package wrote |
-| `site-hosting-mail-*.timer` | renew certificates, and warn about stuck mail |
+| `site-hosting-mail-*.timer` | warn about stuck mail and, with [#106], renew certificates |
 
 A hub that exists already is taken over in place: the same folder, accounts and passwords.
 

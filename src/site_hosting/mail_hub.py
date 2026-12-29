@@ -1,0 +1,638 @@
+"""Run the mail hub's container: install it, watch its queue, and manage its mailboxes and aliases."""
+
+import getpass
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from . import CHECKOUT, INSTALLED, interactive, mail_check, mail_config, resource
+from .ask import confirm
+from .files import digest, show_diff, write_whole
+from .mail_config import CONTAINER, GENERIC, PORTS, PROJECT, SASL
+from .sites import ADDRESS, DOMAIN, Inventory, load
+
+RECORD = Path("/etc/site-hosting/mail.json")
+UNITS = Path("/etc/systemd/system")
+WATCH = "site-hosting-mail-watch"
+STAMP = Path("/var/lib/site-hosting-mail/warned")  # when watch last warned; gone once nothing is stuck
+KEPT = 3
+# In the container
+ACCOUNTS = "/tmp/docker-mailserver/postfix-accounts.cf"
+ALIASES = "/tmp/docker-mailserver/postfix-virtual.cf"
+ROUTES = "/etc/postfix/relayhost_map"  # what Postfix uses, made from postfix-relaymap.cf
+
+
+@dataclass
+class Record:
+    """What the last install wrote. It holds no secret."""
+
+    directory: str
+    warn_to: str
+    routes: dict[str, str]
+    files: dict[str, str] = field(default_factory=dict)
+
+    def save(self) -> None:
+        RECORD.parent.mkdir(parents=True, exist_ok=True)
+        write_whole(RECORD, (json.dumps({"version": 1, **asdict(self)}, indent=2) + "\n").encode())
+
+
+def read_record() -> Record | None:
+    try:
+        data = json.loads(RECORD.read_text("utf-8"))
+    except FileNotFoundError:
+        return None
+    except ValueError:
+        raise ValueError(f"{RECORD} is damaged: move it away and run mail install again") from None
+    if not isinstance(data, dict) or data.pop("version", None) != 1:
+        raise ValueError(f"{RECORD} comes from another release of site-hosting")
+    return Record(**data)
+
+
+def installed() -> Record:
+    record = read_record()
+    if not record:
+        raise ValueError(f"no {RECORD}: run site-hosting mail install first")
+    return record
+
+
+def docker(*args: str, text: str | None = None, check: bool = True) -> str:
+    done = subprocess.run(["docker", *args], input=text, stdout=subprocess.PIPE, encoding="utf-8")
+    if check and done.returncode:
+        raise ValueError(f"docker {args[0]} failed")
+    return done.stdout
+
+
+def inspect(template: str) -> str:
+    """A fact about the container, or nothing when there is no container."""
+    command = ["docker", "container", "inspect", "-f", template, CONTAINER]
+    done = subprocess.run(command, capture_output=True, encoding="utf-8")
+    if done.returncode and "No such container" not in done.stderr:
+        raise ValueError(f"docker: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def state() -> str:
+    return inspect("{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}") or "no container"
+
+
+def running() -> bool:
+    return state().startswith("running")
+
+
+def image() -> str:
+    """The pinned image, from the packaged file."""
+    found = re.search(r"(?m)^    image: (\S+)$", resource("mail/compose.yaml").read_text("utf-8"))
+    assert found
+    return found[1]
+
+
+def compose(directory: str, *args: str) -> None:
+    file = f"{directory}/compose.yaml"
+    subprocess.run(["docker", "compose", "-p", PROJECT, "-f", file, *args], check=True)
+
+
+def in_hub(directory: str, *args: str, text: str = "") -> tuple[int, str]:
+    """Run a command in the container, or in one of its own on the same config folder while the hub is down."""
+    if running():
+        command = ["docker", "exec", "-i", CONTAINER, *args]
+    else:
+        volume = f"{directory}/config:/tmp/docker-mailserver"
+        command = ["docker", "run", "--rm", "-i", "--network", "none", "-v", volume, image(), *args]
+    done = subprocess.run(command, input=text, stdout=subprocess.PIPE, encoding="utf-8")
+    return done.returncode, done.stdout
+
+
+def shell(directory: str, script: str, *args: str) -> str:
+    code, out = in_hub(directory, "sh", "-c", script, "sh", *args)
+    if code:
+        raise ValueError("reading or changing the hub's lists failed")
+    return out
+
+
+# ---- install and status -----------------------------------------------------
+
+
+@dataclass
+class File:
+    text: str
+    mode: int = 0o644
+    secret: bool = False
+    unit: bool = False
+
+    def shown(self, text: str) -> str:
+        return mail_config.redact(text) if self.secret else text
+
+
+def command() -> str:
+    if not INSTALLED:
+        return str(CHECKOUT / "bin/site-hosting")
+    found = shutil.which("site-hosting")
+    if not found:
+        raise ValueError("site-hosting isn't on the PATH, and the timer needs it")
+    return found
+
+
+def interface() -> str:
+    """The network interface of the default route."""
+    routes = subprocess.run(["ip", "-j", "route", "show", "default"], stdout=subprocess.PIPE, encoding="utf-8")
+    try:
+        return re.fullmatch(r"[\w.@-]+", json.loads(routes.stdout)[0]["dev"])[0]  # type: ignore[index]
+    except (ValueError, LookupError, TypeError):
+        raise ValueError("this server has no default route") from None
+
+
+def changed_by_operator(path: Path, file: File, record: Record | None, options) -> bool:
+    """Whether an existing file stays: neither written by an install nor the same but for comments, nor named."""
+    if not path.exists() or options.reinstall == [] or path.name in (options.reinstall or ()):
+        return False
+    old = file.shown(path.read_bytes().decode())
+    if record and record.files.get(str(path)) == digest(old):
+        return False
+    return mail_config.effective(old) != mail_config.effective(file.shown(file.text))
+
+
+def wanted_files(
+    inventory: Inventory, secrets: dict[str, str] | None, record: Record | None, options
+) -> dict[Path, File]:
+    directory = Path(mail_config.hub(inventory)["directory"])
+    files, static = {}, []
+    for name, text in mail_config.static_files().items():
+        path, file = directory / "config" / name, File(text)
+        files[path] = file
+        static.append(path.read_bytes().decode() if changed_by_operator(path, file, record, options) else text)
+    files[directory / "compose.yaml"] = File(mail_config.compose_file(inventory, interface(), static))
+    for name, text in mail_config.relay_files(inventory, secrets).items():
+        files[directory / "config" / name] = File(text, 0o600, secret=name == SASL)
+    for kind in ("service", "timer"):
+        text = resource(f"mail/{WATCH}.{kind}").read_bytes().decode().replace("__COMMAND__", command())
+        files[UNITS / f"{WATCH}.{kind}"] = File(text, unit=True)
+    return files
+
+
+def plan(files: dict[Path, File], record: Record | None, options) -> tuple[list[Path], list[Path]]:
+    """Show what differs. Returns the files to write, and those that the operator changed, which stay."""
+    write, kept = [], []
+    selected = options.reinstall or ()
+    for name in selected:
+        if name not in [path.name for path in files]:
+            raise ValueError(f"--reinstall: no file {name}. There are {', '.join(p.name for p in files)}")
+    for path, file in files.items():
+        if path.is_symlink():
+            raise ValueError(f"refusing to replace symlink {path}")
+        old = path.read_bytes().decode() if path.exists() else None
+        if old is not None and options.secrets is None:
+            old = file.shown(old)
+        if old == file.text:
+            continue
+        new, shown = file.shown(file.text), None if old is None else file.shown(old)
+        if shown is not None and mail_config.effective(shown) == mail_config.effective(new):
+            print(f"{path}: {'a password changed' if shown == new else 'only comments change'}")
+        else:
+            show_diff(path, shown, new)
+            if changed_by_operator(path, file, record, options):
+                print(f"Keeping {path}, which wasn't written by site-hosting or was changed since.")
+                print(f"To replace it after a review: --reinstall {path.name}")
+                kept.append(path)
+                continue
+        write.append(path)
+    return write, kept
+
+
+def write_files(files: dict[Path, File], write: list[Path], record: Record | None) -> None:
+    for path in write:
+        file = files[path]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and not file.secret:
+            old = path.read_bytes().decode()
+            known = record.files.get(str(path)) if record else None
+            if known != digest(old) and mail_config.effective(old) != mail_config.effective(file.text):
+                backup = path.with_name(f"{path.name}.bak-{time.time_ns()}")
+                shutil.copy2(path, backup)
+                print(f"Kept the old one as {backup}")
+        write_whole(path, file.text.encode(), file.mode)
+        print(f"Wrote {path}")
+
+
+def make_directories(directory: Path) -> None:
+    """Only root reaches in: config holds password hashes and the relays' passwords, mail-data the mailboxes."""
+    for path in (directory, *(directory / name for name in ("config", "mail-data", "mail-state", "mail-logs"))):
+        if not path.exists():
+            path.mkdir(mode=0o700, parents=True)
+            print(f"Created {path}")
+    if directory.stat().st_mode & 0o077:
+        directory.chmod(0o700)
+        print(f"Closed {directory} to everyone but root")
+
+
+def check_host(mail: dict) -> None:
+    """Refuse before anything changes."""
+    if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
+        raise ValueError("the mail hub needs Docker with its compose plugin")
+    volume = mail["certificate"]["volume"]
+    if subprocess.run(["docker", "volume", "inspect", volume], capture_output=True).returncode:
+        raise ValueError(f"no Docker volume {volume}, which holds the hub's certificate: deploy the edge first")
+    project = inspect('{{index .Config.Labels "com.docker.compose.project"}}')
+    if state() != "no container" and project != PROJECT:
+        raise ValueError(
+            f"a container {CONTAINER} exists that Docker Compose project {PROJECT} doesn't own. Its mail stays in its "
+            f"folders when you remove it: docker stop {CONTAINER} && docker rm {CONTAINER}"
+        )
+    if running():
+        return
+    for port in PORTS:
+        for family, address in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+            try:
+                with socket.socket(family, socket.SOCK_STREAM) as probe:
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    if family == socket.AF_INET6:
+                        probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    probe.bind((address, port))
+            except OSError as error:
+                if error.errno == 98:  # in use. Anything else, such as no IPv6, isn't about the port.
+                    raise ValueError(f"port {port} is in use: see sudo ss -ltnp 'sport = :{port}'") from None
+
+
+def wait_healthy(seconds: int = 180) -> None:
+    print("Waiting for the hub to be ready")
+    for _ in range(seconds // 3):
+        now = state()
+        if now == "running healthy":
+            return
+        if not now.startswith("running"):
+            break
+        time.sleep(3)
+    raise ValueError(f"the hub isn't healthy but {state()}. See: docker logs --tail 50 {CONTAINER}")
+
+
+def install(options) -> int:
+    if os.geteuid():  # type: ignore[attr-defined]
+        raise ValueError("run this with sudo")
+    inventory = load(options.config)
+    mail = mail_config.hub(inventory)
+    if options.secrets is None:
+        raise ValueError("mail install needs --secrets FILE")
+    secrets = mail_config.read_secrets(options.secrets, mail_config.secret_names(inventory))
+    check_host(mail)
+    record = read_record()
+    files = wanted_files(inventory, secrets, record, options)
+    directory = Path(mail["directory"])
+    if record and record.directory != mail["directory"]:
+        raise ValueError(
+            f"the hub is in {record.directory}. To move it: stop it, move the folder, delete {RECORD}"
+        )
+    if not record and (directory / "config/postfix-accounts.cf").exists():
+        print(f"Taking over the hub in {directory}: its mail, mailboxes, aliases and passwords stay as they are")
+    write, kept = plan(files, record, options)
+    make_directories(directory)
+    write_files(files, write, record)
+    proposed = Record(mail["directory"], mail["warn_to"], mail_config.routes(inventory))
+    for path, file in files.items():
+        old = record.files.get(str(path)) if record else None
+        if path not in kept:
+            proposed.files[str(path)] = digest(file.shown(file.text))
+        elif old:
+            proposed.files[str(path)] = old
+    if proposed != record:
+        proposed.save()
+    if subprocess.run(["docker", "image", "inspect", image()], capture_output=True).returncode:
+        docker("pull", image())
+    if not mailboxes(mail["directory"]):
+        # docker-mailserver stops when it has no account two minutes after its start.
+        print("The hub needs a mailbox before it can start. Add one, then run mail install again:")
+        for account in mail["accounts"] or [{"address": "ADDRESS"}]:
+            print(f"  sudo site-hosting mail mailbox add {account['address']}")
+        return 1
+    before = inspect("{{.Id}}") if running() else ""
+    compose(mail["directory"], "up", "-d", "--no-build")
+    if directory / "config" / GENERIC in write and inspect("{{.Id}}") == before:
+        docker("exec", CONTAINER, "postfix", "reload")  # it applies the other relay files itself
+    wait_healthy()
+    for address in mailboxes(mail["directory"]):
+        self_alias(mail["directory"], address)
+    if any(files[path].unit for path in write):
+        subprocess.run(["systemctl", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "enable", "--now", f"{WATCH}.timer"], check=True)
+    missing = [a["address"] for a in mail["accounts"] if a["address"] not in mailboxes(mail["directory"])]
+    for address in missing:
+        print(f"No mailbox for the account {address} yet: sudo site-hosting mail mailbox add {address}")
+    print("The mail hub runs. Next: site-hosting mail check")
+    return KEPT if kept else 0
+
+
+def status(options) -> int:
+    inventory = load(options.config)
+    mail = mail_config.hub(inventory)
+    secrets = None
+    if options.secrets is not None:
+        secrets = mail_config.read_secrets(options.secrets, mail_config.secret_names(inventory))
+    record = read_record()
+    try:
+        write, kept = plan(wanted_files(inventory, secrets, record, options), record, options)
+    except PermissionError:
+        raise ValueError("run this with sudo: only root can read the hub's files") from None
+    if secrets is None:
+        print("The relays' passwords weren't compared: that needs --secrets")
+    print("Container:", state())
+    if running():
+        lists = read_lists()
+        print(f"Mailboxes: {len(lists.mailboxes)}")
+        for alias, targets in lists.aliases.items():
+            if alias.startswith("@"):
+                print(f"Catch-all: {alias} -> {', '.join(targets)}")
+        print("Queue:", docker("exec", CONTAINER, "postqueue", "-p").strip().splitlines()[-1])
+        timer = subprocess.run(["systemctl", "is-active", f"{WATCH}.timer"], capture_output=True, encoding="utf-8")
+        print("Watch for stuck mail:", timer.stdout.strip() or "unknown")
+    print(
+        f"Mail apps: IMAP {mail['host']} port 993 (SSL/TLS), SMTP {mail['host']} port 465 (SSL/TLS) or 587 (STARTTLS)"
+    )
+    print("           The user name is the whole address.")
+    if write or not record or not running():
+        return 1
+    return KEPT if kept else 0
+
+
+# ---- mailboxes and aliases --------------------------------------------------
+
+
+def read_lists() -> mail_check.Live:
+    """The hub's lists as names only: the password hashes stay in the container."""
+    if not running():
+        raise ValueError(f"the hub isn't running: {state()}")
+    script = """
+      echo "== mailboxes"; if [ -f "$1" ]; then awk -F'|' 'NF && !/^#/ { print $1 }' "$1" || exit 1; fi
+      echo "== aliases"; if [ -f "$2" ]; then cat "$2" || exit 1; fi; echo
+      echo "== routes"; if [ -f "$3" ]; then cat "$3" || exit 1; fi; echo
+      echo "== end" """
+    return mail_check.read_live(docker("exec", CONTAINER, "sh", "-c", script, "sh", ACCOUNTS, ALIASES, ROUTES))
+
+
+def mailboxes(directory: str) -> list[str]:
+    script = "[ ! -f \"$1\" ] || awk -F'|' 'NF && !/^#/ { print $1 }' \"$1\""
+    return shell(directory, script, ACCOUNTS).split()
+
+
+def aliases(directory: str) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {}
+    for line in shell(directory, '[ ! -f "$1" ] || cat "$1"', ALIASES).splitlines():
+        words = line.replace(",", " ").split()
+        if words and not words[0].startswith("#"):
+            found.setdefault(words[0].lower(), []).extend(words[1:])
+    return found
+
+
+def self_alias(directory: str, address: str) -> None:
+    """Add the line "ADDRESS ADDRESS" when the alias file has none for it.
+
+    Postfix sends a domain's catch-all every address without a line of its own, mailboxes included, so this line keeps
+    a mailbox's mail its own. docker-mailserver's setup refuses an alias named like a mailbox."""
+    script = """
+      touch "$2" || exit 2
+      awk -v k="$1" '$1 == k { found = 1 } END { exit !found }' "$2" && exit 0
+      [ -s "$2" ] && [ -n "$(tail -c 1 "$2")" ] && echo >> "$2"
+      echo "$1 $1" >> "$2" && echo added"""
+    if shell(directory, script, address, ALIASES):
+        print(f"Added {address}'s own line to the aliases, which keeps its mail out of a catch-all")
+
+
+def setup(directory: str, *args: str) -> None:
+    """docker-mailserver's own command."""
+    code, out = in_hub(directory, "setup", *args)
+    if code:
+        raise ValueError(out.strip() or "docker-mailserver's setup failed")
+
+
+def new_password(address: str) -> str:
+    """Ask twice at a terminal, or read one line, so that a script can pipe it in."""
+    if interactive():
+        password = getpass.getpass(f"New password for {address}: ")
+        if getpass.getpass("Again: ") != password:
+            raise ValueError("the passwords differ")
+    else:
+        password = sys.stdin.readline().rstrip("\r\n")
+    if len(password) < 10 or not password.isprintable() or password != password.strip():
+        raise ValueError("a password needs at least 10 characters, and no blank at its ends")
+    return password
+
+
+def set_password(directory: str, address: str, password: str) -> None:
+    """Write the login's line, new or changed. docker-mailserver's setup would show the password in the process list."""
+    script = """
+      umask 077; new=$2.new
+      hash=$(openssl passwd -6 -stdin) && [ -n "$hash" ] && touch "$2" || exit 1
+      awk -F'|' -v u="$1" '$1 != u' "$2" > "$new" && echo "$1|{SHA512-CRYPT}$hash" >> "$new" &&
+      cat "$new" > "$2" && rm -f "$new" """
+    code, _ = in_hub(directory, "sh", "-c", script, "sh", address, ACCOUNTS, text=password + "\n")
+    if code:
+        raise ValueError(f"writing {address}'s password failed")
+
+
+def wait_for_password(address: str) -> None:
+    """The hub applies a password a few seconds later, and until then a login with it fails."""
+    if not running():
+        return
+    # Compared in the container, so that no hash leaves it.
+    script = """
+      h=$(awk -F'|' -v u="$1" '$1 == u { print $2; exit }' "$2") && [ -n "$h" ] &&
+      awk -F: -v u="$1" -v h="$h" '$1 == u && $2 == h { f = 1 } END { exit !f }' /etc/dovecot/userdb"""
+    command = ["docker", "exec", CONTAINER, "sh", "-c", script, "sh", address, ACCOUNTS]
+    for _ in range(30):
+        if not subprocess.run(command, capture_output=True).returncode:
+            return
+        time.sleep(2)
+    raise ValueError(
+        f"after a minute the hub doesn't use {address}'s new password yet: see docker logs {CONTAINER}"
+    )
+
+
+def add_mailbox(directory: str, address: str, catch_all: bool | None) -> None:
+    if address in aliases(directory) and address not in mailboxes(directory):
+        raise ValueError(f"{address} is an alias: delete it first")
+    if address in mailboxes(directory):
+        raise ValueError(f"{address} exists already. A new password: mail mailbox password {address}")
+    password = new_password(address)
+    set_password(directory, address, password)
+    self_alias(directory, address)
+    domain = "@" + address.partition("@")[2]
+    current = aliases(directory).get(domain, [])
+    if catch_all or (catch_all is None and address.startswith("mail@") and not current):
+        for old in current:
+            if old != address:
+                setup(directory, "alias", "del", domain, old)
+        if address not in current:
+            setup(directory, "alias", "add", domain, address)
+        current = [address]
+    wait_for_password(address)
+    print(f"Added the mailbox {address}")
+    print(f"Mail to other addresses {domain}: " + (f"goes to {', '.join(current)}" if current else "is refused"))
+
+
+def delete_mailbox(directory: str, address: str, delete_mail: bool) -> None:
+    if address not in mailboxes(directory):
+        raise ValueError(f"no mailbox {address}")
+    domain = "@" + address.partition("@")[2]
+    ends = aliases(directory).get(domain) == [address]
+    print(f"This removes the login {address} and takes it out of every alias.")
+    if ends:
+        print(f"It is the catch-all of {domain}, so mail to other addresses there will be refused.")
+    print("Its mail is DELETED too, for good." if delete_mail else "Its mail stays on the disk.")
+    confirm("Remove it?")
+    if delete_mail and not running():
+        raise ValueError("the hub must run to delete mail")
+    setup(directory, "email", "del", "-y" if delete_mail else "-n", address)
+    print(f"Removed {address}")
+
+
+def mailbox(options) -> int:
+    directory = installed().directory
+    if options.do == "list":
+        catch_alls = {alias: to for alias, to in aliases(directory).items() if alias.startswith("@")}
+        for address in sorted(mailboxes(directory)):
+            also = [alias for alias, to in catch_alls.items() if address in to]
+            print(address, *([f"(catch-all of {', '.join(also)})"] if also else []))
+        return 0
+    address = options.address.lower()
+    if not re.fullmatch(ADDRESS, address):
+        raise ValueError(f"{address} isn't a mail address")
+    if options.do == "add":
+        add_mailbox(directory, address, options.catch_all)
+    elif options.do == "delete":
+        delete_mailbox(directory, address, options.delete_mail)
+    else:
+        if address not in mailboxes(directory):
+            raise ValueError(f"no mailbox {address}")
+        password = new_password(address)
+        set_password(directory, address, password)
+        wait_for_password(address)
+        print(f"{address} has a new password")
+    return 0
+
+
+def alias(options) -> int:
+    directory = installed().directory
+    if options.do == "list":
+        for name, targets in sorted(aliases(directory).items()):
+            if targets != [name]:  # a mailbox's own line
+                print(name, "->", ", ".join(targets))
+        return 0
+    name, target = options.alias.lower(), options.address.lower()
+    if not re.fullmatch(ADDRESS, name) and not re.fullmatch("@" + DOMAIN, name):
+        raise ValueError(f"{name} is neither a mail address nor @domain")
+    if not re.fullmatch(ADDRESS, target):
+        raise ValueError(f"{target} isn't a mail address")
+    current = aliases(directory).get(name, [])
+    if options.do == "add":
+        if name in mailboxes(directory):
+            raise ValueError(f"{name} is a mailbox")
+        if target in current:
+            raise ValueError(f"{name} goes to {target} already")
+        setup(directory, "alias", "add", name, target)
+        current.append(target)
+    else:
+        if target not in current:
+            raise ValueError(f"{name} doesn't go to {target}")
+        if name == target:
+            raise ValueError(f"{name} is a mailbox, and this line keeps its mail out of a catch-all")
+        setup(directory, "alias", "del", name, target)
+        current.remove(target)
+    print(name, "->", ", ".join(current) or "nothing")
+    return 0
+
+
+# ---- stuck mail -------------------------------------------------------------
+
+
+def stuck_mail(record: Record, queue: str, now: float) -> tuple[str, str]:
+    """The sender and text of a warning about messages that wait for over an hour, or two empty strings.
+
+    The sender is one whose relay has no stuck mail, if there is one: the warning goes through a relay too."""
+    old = [m for m in map(json.loads, filter(str.strip, queue.splitlines())) if now - m["arrival_time"] > 3600]
+    if not old:
+        return "", ""
+    old.sort(key=lambda m: m["arrival_time"])
+
+    def relay_for(address: str) -> str | None:
+        # Postfix looks for the whole address before the @domain.
+        address = address.lower()
+        return record.routes.get(address) or record.routes.get("@" + address.rpartition("@")[2])
+
+    stuck = {relay_for(m["sender"]) for m in old}
+    senders = ["mail" + name if name.startswith("@") else name for name in record.routes]
+    sender = next((name for name in senders if relay_for(name) not in stuck), senders[0] if senders else "")
+
+    def clean(text: str) -> str:
+        return "".join(c if " " <= c <= "~" else "?" for c in text)
+
+    server = socket.gethostname()
+    count = f"{len(old)} message{'s wait' if len(old) > 1 else ' waits'}"
+    text = [
+        f"From: {sender}",
+        f"To: {record.warn_to}",
+        f"Subject: [{server}] {count} in the mail hub's queue",
+        "Auto-Submitted: auto-generated",
+        "",
+        f"{count} in the mail hub's queue for over an hour. Postfix retries for 5 days, then returns a message to its",
+        "sender.",
+        "",
+    ]
+    for m in old[:20]:
+        text.append(f"{m['queue_id']}, {int(now - m['arrival_time']) // 3600} h, from {clean(m['sender'])}")
+        for r in m["recipients"][:5]:
+            text.append(clean(f"  to {r['address']}: {r.get('delay_reason', 'no attempt yet')}")[:600])
+    if len(old) > 20:
+        text.append(f"... and {len(old) - 20} more")
+    text += ["", f"Try again now, on {server}: sudo docker exec {CONTAINER} postqueue -f", ""]
+    return sender, "\n".join(text)
+
+
+def watch() -> int:
+    """Warn by mail while mail is stuck, at most once a day. A relay that refuses mail shows nowhere else."""
+    record = installed()
+    if not running():
+        raise ValueError(f"the hub isn't running: {state()}")
+    sender, message = stuck_mail(record, docker("exec", CONTAINER, "postqueue", "-j"), time.time())
+    if not message:
+        print("Nothing waits in the hub's queue for over an hour")
+        STAMP.unlink(missing_ok=True)
+        return 0
+    print(message.partition("\n\n")[2])
+    if STAMP.exists() and time.time() - STAMP.stat().st_mtime < 86100:
+        print(f"Warned {record.warn_to} less than a day ago")
+        return 0
+    docker("exec", "-i", CONTAINER, "sendmail", "-i", "-f", sender, "--", record.warn_to, text=message)
+    print(f"Warned {record.warn_to} as {sender}")
+    STAMP.parent.mkdir(parents=True, exist_ok=True)
+    STAMP.touch()
+    return 0
+
+
+def check(options) -> int:
+    inventory = load(options.config)
+    mail_config.hub(inventory)
+    secrets = None
+    if options.secrets is not None:
+        names = [r["api_secret"] for r in inventory.relays.values() if "api_secret" in r]
+        secrets = mail_config.read_secrets(options.secrets, names)
+    reports = mail_check.check(inventory, read_lists(), options.domains, secrets, options.resolver)
+    for report in reports:
+        print("\n".join(report.lines))
+    return max(report.code for report in reports)
+
+
+def manage(options) -> int:
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(line_buffering=True)  # keep the order with what Docker prints
+    if options.action == "mailbox":
+        return mailbox(options)
+    if options.action == "alias":
+        return alias(options)
+    if options.action == "watch":
+        return watch()
+    return {"install": install, "status": status, "check": check}[options.action](options)

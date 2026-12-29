@@ -1,0 +1,7 @@
+# Written by "site-hosting mail install". The container appends it to Postfix's main.cf when it starts.
+# Some relays send only as one address: postfix-generic.cf rewrites the sender for them.
+smtp_generic_maps = texthash:/tmp/docker-mailserver/postfix-generic.cf
+# Check a relay's certificate, its name and its CA, before sending it the login and the mail. docker-mailserver's
+# smtp_tls_security_level = encrypt takes any certificate, and it sets that line again whenever a relay file changes;
+# this policy overrides it for every destination, and everything that leaves the hub goes to a relay.
+smtp_tls_policy_maps = static:secure
