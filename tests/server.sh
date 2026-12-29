@@ -25,7 +25,14 @@ tls:
 EOF
 
 apache2ctl start
+# Without mod_alias the page still answers /, as in 1.0.0.
+a2dismod -q -f alias
 bin/site-hosting apache install
+sleep 1
+curl -fsS -H 'Host: reserved.test' http://127.0.0.1:880/ | cmp apache/parking.html -
+a2enmod -q alias
+apache2ctl graceful
+sleep 1
 bin/site-hosting apache status
 for path in / /some/deep/path /assets/ /favicon.ico; do
   curl -fsS -D /tmp/headers -H 'Host: reserved.test' "http://127.0.0.1:880$path" >/tmp/parked

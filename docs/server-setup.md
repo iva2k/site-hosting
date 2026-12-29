@@ -33,7 +33,7 @@ review and install with `--reinstall 000-parking.conf index.html`. If Apache's p
 command. The commands that `status` and `install` print include it.
 
 The packaged parking vhost serves the reserved name on every path except `/robots.txt`, which
-disallows crawling. Its `parking.log` records the time and Host header only. To use your own HTML,
+disallows crawling. (Without Apache's `alias` module, which Debian enables, only `/` shows it.) Its `parking.log` records the time and Host header only. To use your own HTML,
 pass `--page FILE` at installation. The page answers every path, so put its styles, scripts and
 images inside the file: a separate `logo.png` or `style.css` next to it is not served. To change an existing page, add `--reinstall index.html`.
 Later runs keep that page.

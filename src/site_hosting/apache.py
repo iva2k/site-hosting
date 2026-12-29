@@ -76,7 +76,9 @@ def settings(port, page):
         PARK: f"""<VirtualHost *:{port}>
     ServerName parking.invalid
     DocumentRoot {PAGE.parent}
-    AliasMatch "^/(?!robots[.]txt$).*" "{PAGE}"
+    <IfModule alias_module>
+        AliasMatch "^/(?!robots[.]txt$).*" "{PAGE}"
+    </IfModule>
     <Directory {PAGE.parent}>
         Options None
         AllowOverride None
