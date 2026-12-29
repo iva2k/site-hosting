@@ -73,4 +73,8 @@ class ServerSudo(unittest.TestCase):
 
     def test_no_password(self):
         self.assertEqual(self.step(password=KeyboardInterrupt), (1, 1, ["inspect"]))
-        self.assertEqual(self.step(tty=False), (1, 0, ["inspect"]))
+        self.assertEqual(self.step(password=EOFError, tty=False), (1, 1, ["inspect"]))
+
+    def test_password_with_piped_stdin(self):
+        # --sites - uses stdin up. getpass still reaches the terminal.
+        self.assertEqual(self.step(tty=False), (0, 1, ["inspect", "review", "apply"]))

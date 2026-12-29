@@ -32,6 +32,9 @@ A merge releases nothing: `v1` and the package on PyPI move only with a manual r
   repo, so the backlog and commands may name it, but not its domain or server.
 - **Nothing server-specific.** Host names, users, keys, addresses and domain lists come from the caller: the site
   repo's workflow inputs and secrets, or the edge's `--config` and `--env-file`.
+- **The list of names belongs to the client,** whoever or whatever runs `site-hosting`. A command that needs it takes an
+  inventory (`--config FILE`, or `-` for stdin) or stops. It never works the names or their right answers out from the
+  server, and never looks for a client's own data.
 - **`examples/AGENTS.md` is shared:** site repos keep everything above its "This server" marker unchanged and write
   their own part below it. Edit the shared part here, and keep it server-agnostic.
 - **Callers pin `@v1`.** Changes reach `main` by pull request ("Branches and pull requests" above). Moving `v1`
@@ -42,6 +45,12 @@ A merge releases nothing: `v1` and the package on PyPI move only with a manual r
 - Commit, push, open a pull request and merge only when the user asks. Never commit on `main`.
 - Work is tracked in `TASKS.md`, `DONE_TASKS.md` and `CHANGELOG.md` at the repo root, in the format and with the rules
   of [examples/AGENTS.md](examples/AGENTS.md), "Backlog: TASKS.md and CHANGELOG.md".
+- **A review ends.** A finding reopens a finished sprint only if the sprint's own change is incomplete, broke something that worked, or
+  if it causes an outage, a loss of data or a security hole. File anything else under `[Bugs]` or in a later sprint, and
+  say which it is. A case that a task's promise doesn't cover is a new feature.
+- **Two fixes with the same cause are a design fault.** Before a third, stop and ask which fact the code guesses, who
+  knows it, and how it gets to the code: from the caller, or from a record that the command wrote itself. Propose that
+  to the user instead of the next patch.
 - **Human steps** are tasks of their own, tagged `[HUMAN]`, never a sentence inside another task; the tasks that need
   the step name it in `blocked_by`. When the commands are known, the details give each as one short line:
   - `CMD:` what the user runs, joined with `&&` (or `;`), so that exit code 0 means it worked.

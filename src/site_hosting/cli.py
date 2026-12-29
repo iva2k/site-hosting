@@ -72,10 +72,15 @@ def run() -> int:
     for name in ("install", "status", "test"):
         action = actions.add_parser(name, help=name + " Apache settings")
         action.add_argument("--port", type=int, default=880)
-        action.add_argument("--config", default=DEFAULT)
-        action.add_argument("--page", type=Path, help="custom parking page")
         action.add_argument(
-            "--reinstall", action="store_true", help="replace changed files after showing the diff"
+            "--config", default=DEFAULT, help="inventory that test needs, or - for stdin (default: %(default)s)"
+        )
+        action.add_argument("--page", type=Path, help="custom parking page, one self-contained HTML file")
+        action.add_argument(
+            "--reinstall",
+            nargs="*",
+            choices=("ports.conf", "status.conf", "000-parking.conf", "index.html", "robots.txt"),
+            help="replace changed files by name (omit names for all settings, keeping a custom page)",
         )
         action.add_argument("--restart", action="store_true", help=argparse.SUPPRESS)
     machine = commands.add_parser("server", help="Manage SSH access")

@@ -12,11 +12,56 @@ From your machine, `python edge/deploy.py user@host --server-only` does steps 1 
 
 After installing the checkout and enabling headers, review `site-hosting apache status`.
 Run `sudo site-hosting apache install` to configure the loopback port, disable the default :80
-vhost and install missing settings. It replaces the package's own mods-available/status.conf, but keeps
-files you changed: `status` and `install` then exit 3. Review them with `status` before using `--reinstall`
-to replace them with backups. Use `--page FILE` for a custom parking page, which later runs keep.
-A `Listen` on the port in another Apache file is kept too. Test the inventory and the fallback vhost with `site-hosting apache test`.
+vhost and install missing settings. It updates `ports.conf` and replaces the distribution's original
+`mods-available/status.conf`. It keeps a `Listen` on the port in another Apache file.
+When the only differences are files you changed and the command keeps, `status` exits 3.
+It exits 1 when there is work to do and 0 when everything matches. An install that keeps changes
+exits 3 even if it updated other files.
 
+To replace specific changed files, review the diff and use the same names for both commands.
+
+```bash
+site-hosting apache status --reinstall ports.conf status.conf
+sudo site-hosting apache install --reinstall ports.conf status.conf
+```
+
+Missing settings still get installed. The default :80 vhost stays while a `ports.conf` that needs
+changes is kept. Each replacement leaves a backup next to the original.
+Bare `--reinstall` replaces all changed settings, including a custom vhost. It keeps an existing
+page unless you supply `--page FILE`. To upgrade the old “Site pending” page and vhost together,
+review and install with `--reinstall 000-parking.conf index.html`. If Apache's port isn't 880, add `--port` to every
+command. The commands that `status` and `install` print include it.
+
+The packaged parking vhost serves the reserved name on every path except `/robots.txt`, which
+disallows crawling. (Without Apache's `alias` module, which Debian enables, only `/` shows it.) Its `parking.log` records the time and Host header only. To use your own HTML,
+pass `--page FILE` at installation. The page answers every path, so put its styles, scripts and
+images inside the file: a separate `logo.png` or `style.css` next to it is not served. To change an existing page, add `--reinstall index.html`.
+Later runs keep that page.
+
+You can keep your own `sites-available/000-parking.conf` and document root. While that vhost is
+kept, the installer skips `index.html` and `robots.txt` unless you name them in `--reinstall`. (With the unedited
+vhost of release 1.0.0, it still writes a missing `index.html`.) Load the vhost first on the edge's
+Apache port (check `apache2ctl -S`) so unknown names reach it. Give it a `ServerName` that no site uses, such as
+`parking.invalid`: without one, Apache gives it the server's own hostname, and it hides a site of that name. Return HTTP 200 and include
+`Header always set X-Site-Hosting-Parking "1"`. Both `check` and `apache test` use this header
+to identify parking. `status` warns if the running fallback vhost omits it or answers anything but 200.
+
+Run `site-hosting apache test --config sites.yaml` to compare what Apache answers on loopback, with the edge's
+HTTPS header, with the [site inventory](../README.md#site-inventory). It asks each name for `/` and passes when
+
+- a site's main name answers 200,
+- its other names, aliases included, answer 301 to exactly `https://<main name>/`,
+- a name without a site gets the parking page: 200 with `X-Site-Hosting-Parking`. So does a name that nobody has,
+- no name serves Apache's status page, and Apache listens on the ports of its vhosts. A port whose only vhost is for
+  one address, such as `127.0.0.1:881`, isn't checked.
+
+Any other answer fails and is shown next to the expected one. The exit code is 1 then, and 2 without an inventory.
+A vhost on the port that the inventory lacks gives a warning and leaves the exit code alone.
+The test doesn't follow redirects or compare pages, so it can't tell two sites apart that both answer 200.
+`site-hosting check --only deploy` compares the page.
+
+`--config -` reads the inventory from stdin, so a client that keeps its list elsewhere can send it over SSH:
+`ssh server site-hosting apache test --config - < sites.yaml`.
 
 ```bash
 sudo a2enmod rewrite remoteip deflate expires

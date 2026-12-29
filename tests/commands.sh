@@ -7,7 +7,25 @@ cli=bin/site-hosting
 conf=/var/www/example.test/example.test.conf
 installed=/etc/apache2/sites-available/example.test.conf
 config=tests/sites.yaml
+# A direct HTTP request must redirect unless it represents HTTPS behind the edge.
+sed -i "/DocumentRoot/i\\    <If \"%{HTTP:X-Forwarded-Proto} != 'https'\">\n        Redirect permanent / https://www.example.test/\n    </If>" "$installed"
+apache2ctl configtest && apache2ctl graceful
+sleep 1
+[[ $(curl -s -o /dev/null -w '%{http_code}' -H 'Host: www.example.test' http://127.0.0.1:880/) == 301 ]]
 "$cli" apache test --config "$config"
+"$cli" apache test --config - <"$config" >/tmp/apache-test
+grep -Fx 'www.example.test ok' /tmp/apache-test
+grep -Fx 'example.test ok' /tmp/apache-test
+sed -i '/DocumentRoot/i\    <Location /server-status>\n        SetHandler server-status\n    </Location>' "$installed"
+apache2ctl configtest && apache2ctl graceful
+sleep 1
+code=0
+"$cli" apache test --config "$config" >/tmp/apache-test || code=$?
+[[ $code == 1 ]]
+grep -F 'www.example.test FAILED exposed Apache /server-status' /tmp/apache-test
+cp "$conf" "$installed"
+apache2ctl configtest && apache2ctl graceful
+sleep 1
 "$cli" check --config "$config"
 expect_diff() {
   local code=0

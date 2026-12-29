@@ -14,6 +14,7 @@ import sys
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from . import resource
 from .sites import Domain, Inventory
@@ -45,6 +46,33 @@ def request(name):
         connection.close()
 
 
+class Answer(NamedTuple):
+    """What a name answers for /. Location counts only for a redirect."""
+
+    status: int
+    location: str | None = None
+    parked: bool = False
+
+    def __str__(self):
+        # A Location comes from outside, so escape it.
+        to = f" to {self.location!a}" if self.location is not None else ""
+        return f"HTTP {self.status}{to}{' (parked)' if self.parked else ''}"
+
+
+def answer(status, headers):
+    location = headers.get("Location") if 300 <= status < 400 else None
+    return Answer(status, location, "X-Site-Hosting-Parking" in headers)
+
+
+def expected(main: Domain | None, name):
+    """The right answer of a name whose primary domain is main, or of a name in no inventory."""
+    if main is None or not main.site:
+        return Answer(200, parked=True)
+    if name == main.canonical:
+        return Answer(200)
+    return Answer(301, f"https://{main.canonical}/")
+
+
 def network(domain: Domain, inventory: Inventory, areas):
     names = [name for member in inventory.group(domain) for name in member.names]
     for name in names:
@@ -68,14 +96,13 @@ def network(domain: Domain, inventory: Inventory, areas):
             )
         if not {"names", "headers"}.intersection(areas):
             continue
-        parked = "X-Site-Hosting-Parking" in headers
+        got = answer(status, headers)
+        parked = got.parked
         canonical = name == domain.canonical
-        redirect = f"https://{domain.canonical}/"
-        correct = status == 200 if canonical else status == 301 and headers.get("Location") == redirect
         if "names" in areas:
-            missing = parked or not domain.site and not correct
+            missing = parked or not domain.site and status not in (200, 301)
             msg = "no site yet" if missing else f"{status} {headers.get('Location', '')}".strip()
-            failed = bool(domain.site) and (parked or not correct)
+            failed = bool(domain.site) and got != expected(domain, name)
             yield Result(
                 name, "names", int(failed), msg, f"site-hosting apply-conf {domain.name}" if failed else ""
             )

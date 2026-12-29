@@ -10,7 +10,7 @@ import sys
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-from . import interactive, package_version
+from . import package_version
 from .edge_interview import ask_yes
 from .edge_render import APACHE_URL_DEFAULT, config_get, normalize_url
 from .edge_ssh import SshTools, repair_console_output, run_streaming_ssh
@@ -157,7 +157,7 @@ inspect_repo() {
     "$DIR/bin/site-hosting" apache status --port "${LISTEN##*:}" >/dev/null || rc=$?
     case $rc in
       0) ;;
-      3) echo "warn: changed Apache settings stay as they are: review them with site-hosting apache status" ;;
+      3) echo "warn: changed Apache settings stay as they are: review them with $DIR/bin/site-hosting apache status --port ${LISTEN##*:}" ;;
       *) echo "plan: install missing Apache settings" ;;
     esac
   fi
@@ -229,7 +229,7 @@ apply() {
   "$DIR/bin/site-hosting" apache install --port "${LISTEN##*:}" "${extra[@]}" || rc=$?
   case $rc in
     0) ;;
-    3) echo "warn: changed Apache settings were kept: to replace them, sudo $DIR/bin/site-hosting apache install --port ${LISTEN##*:} --reinstall" ;;
+    3) echo "warn: changed Apache settings were kept. Review individual files with $DIR/bin/site-hosting apache status --port ${LISTEN##*:}" ;;
     *) echo "error: installing the Apache settings failed"; return 1 ;;
   esac
   echo "  $DIR at $(g log -1 --format='%h %s')"
@@ -391,9 +391,7 @@ def server_step(
         return 0, sudo_password
 
     if report.values["uid"] != "0" and report.values.get("sudo") != "nopass" and not sudo_password:
-        if not interactive():
-            print("  A terminal is required for the sudo password.", file=sys.stderr)
-            return 1, None
+        # getpass asks on the terminal itself, so stdin may hold the inventory (--sites -).
         try:
             sudo_password = getpass.getpass(f"\n  sudo password for {args.ssh_target}: ")
         except (EOFError, KeyboardInterrupt):

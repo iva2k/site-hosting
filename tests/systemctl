@@ -1,3 +1,6 @@
 #!/usr/bin/env bash
-[[ "$*" == "reload apache2" ]] || exit 1
-exec apache2ctl graceful
+case "$*" in
+  "reload apache2") exec apache2ctl graceful ;;
+  "restart apache2") exec apache2ctl restart ;;
+  *) exit 1 ;;
+esac

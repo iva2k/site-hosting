@@ -18,11 +18,11 @@ with tempfile.TemporaryDirectory() as tmp:
     git("init", "-q", "-b", "main")
     git("config", "user.name", "Test")
     git("config", "user.email", "test@example.test")
-    for version in ("1.0.0", "1.1.0"):
+    for version, code in (("1.0.0", 0), ("1.1.0", 3)):  # 3: Apache settings were kept
         (repo / "version").write_text(version)
         (repo / "bin").mkdir(exist_ok=True)
         cli = repo / "bin/site-hosting"
-        cli.write_text("#!/bin/sh\nexit 0\n")
+        cli.write_text(f"#!/bin/sh\nexit {code}\n")
         cli.chmod(0o755)
         git("add", ".")
         git("commit", "-qm", version)
@@ -37,7 +37,7 @@ REPO={repo}
 REF={ref}
 ALLOW_BACK={allow}
 TARGET={git("rev-parse", ref)}
-LISTEN=127.0.0.1:880
+LISTEN=127.0.0.1:8880
 {body}
 PACKAGES=""
 MODULES=""
@@ -45,11 +45,14 @@ MODULES=""
 """
         return subprocess.check_output(["bash", "-c", command], text=True)
 
-    assert "ahead" in script("inspect_repo", "v1.0.0")
+    review = f"{target}/bin/site-hosting apache status --port 8880\n"
+    inspected = script("inspect_repo", "v1.0.0")
+    assert "ahead" in inspected
+    assert review in inspected
     assert "-1.1.0" in script("review", "v1.0.0", 1)
     assert git("branch", "--show-current", cwd=target) == "main"
     script("apply", "v1.0.0", 1)
     assert (target / "version").read_text() == "1.0.0"
     assert "+1.1.0" in script("review", "v1.1.0")
-    script("apply", "v1.1.0")
+    assert review in script("apply", "v1.1.0")
     assert (target / "version").read_text() == "1.1.0"
