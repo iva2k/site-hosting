@@ -71,7 +71,7 @@ def run() -> int:
     actions = web.add_subparsers(dest="action", required=True)
     for name in ("install", "status", "test"):
         action = actions.add_parser(name, help=name + " Apache settings")
-        action.add_argument("--port", type=int, default=880)
+        action.add_argument("--port", type=int, help="Apache port (default: installed port, else 880)")
         action.add_argument(
             "--config", default=DEFAULT, help="inventory that test needs, or - for stdin (default: %(default)s)"
         )

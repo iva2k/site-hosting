@@ -135,24 +135,31 @@ rm "$wrong"
 apache2ctl graceful
 sleep 1
 
-# The vhost of 1.0.0 is kept, and its missing page comes back.
+# The original release has no record. Adopt its vhost and restore its missing page.
+record=/etc/apache2/site-hosting.json
+ports=/etc/apache2/ports.conf
+rm "$record"
 PYTHONPATH=src python3 -c 'from site_hosting.apache import *; PARK.write_text(OLD_VHOST.format(port=880, root=PAGE.parent))'
-cp "$parking" /tmp/old.conf
 rm "$root/index.html"
-apache2ctl graceful
-sleep 1
 code=0
 bin/site-hosting apache status >/tmp/plan || code=$?
-[[ $code == 1 ]]
-code=0
-bin/site-hosting apache install >/tmp/plan || code=$?
-[[ $code == 3 ]]
-cmp "$parking" /tmp/old.conf
-cmp apache/parking.html "$root/index.html"
-bin/site-hosting apache test --config "$parked"
-bin/site-hosting apache install --reinstall 000-parking.conf
+[[ $code == 1 && ! -e $record ]]
+bin/site-hosting apache install
 sleep 1
-bin/site-hosting apache status
+cmp apache/parking.html "$root/index.html"
+grep -F 'CustomLog' "$parking"
+[[ $(stat -c %u:%a "$record") == 0:644 ]]
+bin/site-hosting apache test --config "$parked"
+
+# A template change updates the recorded page. A local edit stays.
+cp apache/parking.html /tmp/template
+echo newer >apache/parking.html
+bin/site-hosting apache install
+cmp apache/parking.html "$root/index.html"
+echo edited >"$root/index.html"
+mv /tmp/template apache/parking.html
+bin/site-hosting apache install
+grep -Fx edited "$root/index.html"
 
 # An edited vhost whose page is gone sends the parking header with a 403.
 PYTHONPATH=src python3 -c 'from site_hosting.apache import *; PARK.write_text(OLD_VHOST.format(port=880, root=PAGE.parent) + "# mine\n")'
@@ -164,36 +171,49 @@ bin/site-hosting apache status >/tmp/plan || code=$?
 [[ $code == 3 ]]
 grep -F 'Warning: an unknown name gets HTTP 403 (parked)' /tmp/plan
 
-# The upgrade that status prints works as it stands, also on another port.
-ports=/etc/apache2/ports.conf
-sed -i.880 's/:880$/:8880/' "$ports"
+# An old install on a custom port requires an explicit first choice, even on repeated attempts.
+rm "$record"
+sed -i 's/:880$/:8880/' "$ports"
 PYTHONPATH=src python3 -c 'from site_hosting.apache import *; PARK.write_text(OLD_VHOST.format(port=8880, root=PAGE.parent)); PAGE.write_text(OLD_PAGE)'
-apache2ctl restart
+for command in install install status test; do
+  code=0
+  bin/site-hosting apache "$command" --config "$parked" 2>/tmp/error || code=$?
+  [[ $code == 2 ]]
+  grep -F -- '--port' /tmp/error
+done
+if grep -q ':880$' "$ports"; then exit 1; fi
+bin/site-hosting apache install --port 8880 --restart
 sleep 1
-code=0
-bin/site-hosting apache status --port 8880 >/tmp/plan || code=$?
-[[ $code == 3 ]]
-hint=$(sed -n 's/^.*For the new one: sudo site-hosting //p' /tmp/plan)
-read -ra hint <<<"$hint"
-bin/site-hosting "${hint[@]}"
-sleep 1
-bin/site-hosting apache status --port 8880
-bin/site-hosting apache test --port 8880 --config "$parked"
+cmp apache/parking.html "$root/index.html"
+bin/site-hosting apache install
+bin/site-hosting apache install
+bin/site-hosting apache status
+bin/site-hosting apache test --config "$parked"
 
-# Without --port, status names the port in use, and its command moves the listener with the vhost.
+# A failed configtest restores the files and leaves the port record alone.
+cp "$record" /tmp/record
+cp "$ports" /tmp/ports
+cp "$parking" /tmp/vhost
+echo InvalidDirective >"$wrong"
 code=0
-bin/site-hosting apache status >/tmp/plan || code=$?
-[[ $code == 1 ]]
-grep -F 'is for port 8880, and Apache has no Listen for port 880' /tmp/plan
-move=$(sed -n 's/^.*000-parking.conf. To replace it after a review: sudo site-hosting //p' /tmp/plan)
-read -ra move <<<"$move"
-bin/site-hosting "${move[@]}"
+bin/site-hosting apache install --port 880 || code=$?
+[[ $code == 2 ]]
+rm "$wrong"
+cmp /tmp/record "$record"
+cmp /tmp/ports "$ports"
+cmp /tmp/vhost "$parking"
+
+# The original listener was unmarked. Remove it to exercise a move of our own listener.
+echo '# no listeners' >"$ports"
+bin/site-hosting apache install --port 880
+bin/site-hosting apache install --port 8880 --reinstall 000-parking.conf
 sleep 1
 bin/site-hosting apache test --config "$parked"
-mv "$ports.880" "$ports"
-bin/site-hosting apache install --restart
+if grep -q ':880$' "$ports"; then exit 1; fi
+bin/site-hosting apache install --port 880
 sleep 1
 bin/site-hosting apache status
+bin/site-hosting apache test --config "$parked"
 
 # Keeping an unconverted ports.conf keeps the default vhost.
 default=/etc/apache2/sites-enabled/000-default.conf

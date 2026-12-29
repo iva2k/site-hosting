@@ -28,9 +28,17 @@ sudo site-hosting apache install --reinstall ports.conf status.conf
 Missing settings still get installed. The default :80 vhost stays while a `ports.conf` that needs
 changes is kept. Each replacement leaves a backup next to the original.
 Bare `--reinstall` replaces all changed settings, including a custom vhost. It keeps an existing
-page unless you supply `--page FILE`. To upgrade the old “Site pending” page and vhost together,
-review and install with `--reinstall 000-parking.conf index.html`. If Apache's port isn't 880, add `--port` to every
-command. The commands that `status` and `install` print include it.
+page unless you supply `--page FILE` or the installed page still matches its recorded hash.
+
+After Apache accepts the changes, the installer saves the port and SHA-256 hashes of the files it manages
+in `/etc/apache2/site-hosting.json` (root-owned, readable by everyone). It updates unchanged files on later
+installs. With a missing or damaged record it keeps unknown files. The unedited 1.0.0 parking vhost and
+“Site pending” page upgrade automatically on the first install.
+
+`install`, `status` and `test` use `--port`, then the recorded port, then 880. With no valid record and a
+parking vhost on a different port, pass `--port` explicitly. Moving the vhost moves the marked loopback
+`Listen` that the installer added to `ports.conf`. Existing unmarked and edited listeners stay in place.
+Update individual sites and the edge separately when changing ports.
 
 The packaged parking vhost serves the reserved name on every path except `/robots.txt`, which
 disallows crawling. (Without Apache's `alias` module, which Debian enables, only `/` shows it.) Its `parking.log` records the time and Host header only. To use your own HTML,
@@ -39,8 +47,7 @@ images inside the file: a separate `logo.png` or `style.css` next to it is not s
 Later runs keep that page.
 
 You can keep your own `sites-available/000-parking.conf` and document root. While that vhost is
-kept, the installer skips `index.html` and `robots.txt` unless you name them in `--reinstall`. (With the unedited
-vhost of release 1.0.0, it still writes a missing `index.html`.) Load the vhost first on the edge's
+kept, the installer skips `index.html` and `robots.txt` unless you name them in `--reinstall`. Load the vhost first on the edge's
 Apache port (check `apache2ctl -S`) so unknown names reach it. Give it a `ServerName` that no site uses, such as
 `parking.invalid`: without one, Apache gives it the server's own hostname, and it hides a site of that name. Return HTTP 200 and include
 `Header always set X-Site-Hosting-Parking "1"`. Both `check` and `apache test` use this header
