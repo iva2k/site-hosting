@@ -707,6 +707,36 @@ class Status(unittest.TestCase):
         apache.PARK.write_text("operator vhost")  # the record still has the name, the vhost doesn't
         apache.refuse_parked(["other.test"])
 
+    def test_kept_vhost_blocks_launch_after_clearing_parking(self):
+        config = self.root / "sites.yaml"
+        config.write_text("server: {host: server}\ndomains: [{name: special.test, parking: soon}]")
+        (self.root / "soon.html").write_text("soon")
+        self.assertEqual(self.install(config=str(config), pages=self.root), 0)
+        apache.PARK.write_text(apache.PARK.read_text() + "# local edit\n")
+        config.write_text(
+            "server: {host: server}\ndomains: [{name: special.test, site: {name: S, repo: test/site}}]"
+        )
+        inventory = load(str(config))
+        site = inventory.domains["special.test"]
+        self.assertEqual(self.install(config=str(config)), apache.KEPT)
+        self.assertEqual(apache.read_record().parking, {})
+        with (
+            patch.object(ops, "root_command", return_value=[]),
+            patch.object(ops, "terminal"),
+            patch.object(ops.subprocess, "run") as run,
+        ):
+            for launch in (lambda: ops.plan(inventory, site), lambda: ops.apply(inventory, [site.name])):
+                with self.assertRaisesRegex(ValueError, r"special\.test.*--reinstall 000-parking\.conf"):
+                    launch()
+            run.assert_not_called()
+            apache.RECORD.unlink()
+            apache.PARK.write_text("ServerAlias other.test WWW.SPECIAL.TEST\n")
+            with self.assertRaisesRegex(ValueError, "www.special.test"):
+                ops.apply(inventory, [site.name])
+            apache.PARK.write_text("ServerAlias other.test\n")
+            self.assertEqual(ops.apply(inventory, [site.name]), 0)
+            run.assert_called_once()
+
     def test_page_sources(self):
         config = self.root / "sites.yaml"
         config.write_text("server: {host: server}\ndomains: [{name: special.test, parking: soon}]")

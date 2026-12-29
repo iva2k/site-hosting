@@ -192,10 +192,12 @@ With `--server`, SSH provides the server terminal. For an interrupted launch rep
 with the same options, even if it already created an empty repository. Use `site-hosting apply-conf`
 to review changed vhosts. A site with conf_command prints its own installer for you to run.
 
-If the domain had its own `parking` page, the parking vhost still claims its names and would hide the site.
-`plan`, `add` and `apply-conf` then stop. Replace `parking` with the `site` in the inventory and run
-`sudo site-hosting apache install --config sites.yaml --pages ./pages` first. `site-apply-conf.sh`, run by hand,
-doesn't check this.
+`plan`, `add` and `apply-conf` stop if the enabled parking vhost still names the site or an alias.
+Apache loads that vhost first, so it would hide the site even after you clear the recorded choices.
+Replace `parking` with `site` in the inventory and run
+`sudo site-hosting apache install --config sites.yaml --pages ./pages` (omit `--pages ./pages` if no choices remain).
+If the installer keeps an edited vhost, remove those names by hand and reload Apache, or review the diff
+and repeat the command with `--reinstall 000-parking.conf`. Running `site-apply-conf.sh` by hand skips this check.
 
 ### Manual setup
 

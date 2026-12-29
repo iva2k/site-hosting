@@ -309,18 +309,19 @@ def check_parking(port):
 
 def refuse_parked(names):
     """Stop a launch while the parking vhost, which Apache loads first, still claims the site's names."""
-    record = read_record()
-    if not record or not LINK.is_file():
+    if not LINK.is_file():
         return
-    # An operator's own vhost may no longer have the recorded names.
-    claimed = re.findall(r"(?im)^\s*Server(?:Name|Alias)\s+(\S+)", LINK.read_text("utf-8", "replace"))
-    hidden = [name for name in names if name in record.parking and name in claimed]
+    # A kept vhost can still claim names after the inventory has cleared the record.
+    directives = re.findall(r"(?im)^[ \t]*Server(?:Name|Alias)[ \t]+(.+)$", LINK.read_text("utf-8", "replace"))
+    claimed = {host.lower() for line in directives for host in shlex.split(line, comments=True)}
+    hidden = [name for name in names if name.lower() in claimed]
     if hidden:
         raise ValueError(
             f"{LINK} still shows a parking page for {', '.join(hidden)}, which would hide the site. "
             "First install the parking choices of the inventory that has the site: "
             "sudo site-hosting apache install --config FILE --pages DIR "
-            "(without --pages if it has no parking fields)"
+            "(omit --pages if it has no parking fields). If the vhost is kept, remove the names by hand "
+            "and reload Apache, or review the diff and repeat the command with --reinstall 000-parking.conf"
         )
 
 
