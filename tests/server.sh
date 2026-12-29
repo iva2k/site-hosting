@@ -101,7 +101,8 @@ site bad.test 'Header always set Location "http://[bad/"\n    Redirect permanent
 # Apache prefers *:880, the parking vhost, to a vhost for every port.
 printf '<VirtualHost *>\n    ServerName any-port.test\n</VirtualHost>\n' >>"$wrong"
 printf ' - {name: any-port.test, www: false, site: {name: Test, repo: test/site}}\n' >>/tmp/wrong.yaml
-# A vhost that the inventory lacks is only worth a warning.
+# A vhost outside the inventory still needs its exact listener.
+echo 'Listen 127.0.0.2:880' >>"$wrong"
 printf '<VirtualHost 127.0.0.2:880>\n    ServerName internal.test\n</VirtualHost>\n' >>"$wrong"
 apache2ctl configtest
 apache2ctl graceful
@@ -119,6 +120,19 @@ done
 grep -Fx 'reserved.test ok' /tmp/apache-test
 bin/site-hosting apache test --config "$parked" >/tmp/apache-test
 grep -Fx 'Warning: Apache has a vhost for internal.test, which is not in the inventory' /tmp/apache-test
+
+# A single vhost on a different address and port. No inventory entry is needed.
+printf 'Listen 127.0.0.1:8081\n<VirtualHost 127.0.0.1:8081>\n    ServerName alone.test\n</VirtualHost>\n' >"$wrong"
+apache2ctl restart
+sleep 1
+bin/site-hosting apache test --config "$parked"
+sed -i '/^Listen /d' "$wrong"
+apache2ctl restart
+sleep 1
+code=0
+bin/site-hosting apache test --config "$parked" >/tmp/apache-test || code=$?
+[[ $code == 1 ]]
+grep -Fx 'no listener on 127.0.0.1:8081' /tmp/apache-test
 
 # A site on the exact address hides every vhost on *, parking included. The unknown name shows it.
 printf '<VirtualHost 127.0.0.1:880>\n    ServerName local.test\n    DocumentRoot /var/www/html\n</VirtualHost>\n' >"$wrong"

@@ -92,8 +92,9 @@ HTTPS header, with the [site inventory](../README.md#site-inventory). It asks ea
 - a name without a site and a name that nobody has get 200 with `X-Site-Hosting-Parking` set to
   `page=NAME` for their inventory choice, or `1` for the unnamed page. The separate `check` command
   only requires the header to be present,
-- no name serves Apache's status page, and Apache listens on the ports of its vhosts. A port whose only vhost is for
-  one address, such as `127.0.0.1:881`, isn't checked.
+- no name serves Apache's status page, and every distinct vhost address and numeric port accepts
+  a connection, including exact IPv4 and IPv6 addresses. Wildcard addresses use IPv4 loopback.
+  This listener check also covers vhosts outside the inventory.
 
 Any other answer fails and is shown next to the expected one. The exit code is 1 then, and 2 without an inventory.
 A vhost on the port that the inventory lacks gives a warning and leaves the exit code alone.

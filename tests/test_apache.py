@@ -33,6 +33,34 @@ ServerRoot: "/etc/apache2"
 """
         self.assertEqual(apache.listed(more, 880), {"local.test", "six.test", "any.test"})
 
+    def test_listeners(self):
+        listing = (
+            self.listing
+            + """127.0.0.1:880    local.test (/etc/apache2/local.conf:1)
+127.0.0.2:8081  private.test (/etc/apache2/private.conf:1)
+[::1]:8081      is a NameVirtualHost
+         port 8081 namevhost six.test (/etc/apache2/six.conf:1)
+         port 8081 namevhost other.test (/etc/apache2/other.conf:1)
+*:*             any.test (/etc/apache2/any.conf:1)
+"""
+        )
+        self.assertEqual(
+            apache.listeners(listing),
+            [("127.0.0.1", 880), ("127.0.0.1", 8080), ("127.0.0.2", 8081), ("::1", 8081)],
+        )
+        with (
+            patch.object(apache.subprocess, "run"),
+            patch.object(apache.subprocess, "check_output", return_value=listing),
+            patch.object(apache.socket, "create_connection", side_effect=ConnectionRefusedError) as connect,
+            patch.object(apache, "probe", return_value=(200, {"X-Site-Hosting-Parking": "1"}, b"")),
+            patch("sys.stdin", io.StringIO("server: {host: server}\ndomains: [{name: reserved.test}]")),
+            contextlib.redirect_stdout(io.StringIO()) as log,
+        ):
+            self.assertEqual(apache.test(argparse.Namespace(config="-", port=880)), 1)
+        self.assertEqual([c.args[0] for c in connect.call_args_list], apache.listeners(listing))
+        self.assertIn("no listener on 127.0.0.2:8081", log.getvalue())
+        self.assertIn("no listener on [::1]:8081", log.getvalue())
+
     def test_needs_inventory(self):
         options = argparse.Namespace(config="tests/no-default.yaml", port=880)
         with (

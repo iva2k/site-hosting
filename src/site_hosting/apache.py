@@ -482,6 +482,15 @@ def probe(port, name, url):
         conn.close()
 
 
+def listeners(output):
+    """Addresses head single vhosts and groups alike. A wildcard port has no endpoint to probe."""
+    endpoints = set()
+    for host, port in re.findall(r"(?m)^[ \t]*(\*|[0-9.]+|\[[0-9a-fA-F:.%]+\]):(\d+)[ \t]+", output):
+        address = "127.0.0.1" if host == "*" else host.strip("[]")
+        endpoints.add((address, int(port)))
+    return sorted(endpoints)
+
+
 def test(options):
     inventory = inventory_for_test(options)  # first: it may come from stdin
     hosts = names(inventory)
@@ -519,12 +528,13 @@ def test(options):
     for name in sorted(listed(output, options.port) - hosts.keys()):
         if not name.endswith(".invalid"):
             print(f"Warning: Apache has a vhost for {name}, which is not in the inventory")
-    for port in set(re.findall(r"(?:\*:|port )(\d+)\b", output)):
+    for address, port in listeners(output):
         try:
-            with socket.create_connection(("127.0.0.1", int(port)), timeout=2):
+            with socket.create_connection((address, port), timeout=2):
                 pass
         except OSError:
-            print("no listener on " + port)
+            host = f"[{address}]" if ":" in address else address
+            print(f"no listener on {host}:{port}")
             failed = True
     return int(failed)
 
