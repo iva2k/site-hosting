@@ -9,17 +9,22 @@ GitHub refuses a direct push to `main`: a change needs a pull request whose Lint
 branch is up to date with `main` ([the ruleset](.github/rulesets/main.json)). No approval is needed; the user merges.
 
 1. **Before the first edit,** look at the branch: `git status -sb`. On `main`, run `git pull --ff-only` and then
-   `git switch -c sprint<N>`: one branch per sprint. A fix outside a sprint gets a short branch of its own, such as
-   `fix-<topic>`. If `main` has commits that GitHub lacks, tell the user first.
+   `git switch -c Sprint<N>`: one branch per sprint. A task outside a sprint gets a branch of its own,
+   `Task<id>`. A topic may follow after a hyphen: `Sprint<N>-<topic>`. If `main` has commits that GitHub lacks, tell
+   the user first.
 2. **Commit on the branch,** one commit per task, with its backlog changes in the same commit.
-3. **Open the pull request** early: `git push -u origin HEAD`, then `gh pr create --fill`. Each later push runs the
-   checks again; follow them with `gh pr checks --watch`.
+3. **Open the pull request** when the user says so: `git push -u origin HEAD`, then `gh pr create --fill`. Each
+   later push runs the checks again; follow them with `gh pr checks --watch`.
 4. **When `main` has moved on,** merge it into the branch: `git fetch`, then `git merge origin/main`. Don't rebase or
    force-push a branch that has been pushed.
 5. **Merge** with `gh pr merge --merge --delete-branch`: a merge commit keeps each task's commit and its id. A squash or
    a rebase would replace them. A long sprint can merge in parts, when every finished task leaves `main` working; go on
    with a new branch from `main`.
 6. **Afterwards,** `git switch main` and `git pull --ff-only`.
+
+**New tasks while a branch is open:** one contributor works here now, with one pull request at a time, so follow-up
+tasks go into that branch. As soon as a second branch or pull request is open, file new tasks on `main` first, in a
+small pull request that changes only `TASKS.md`: two branches that take the same id can merge without a conflict.
 
 A merge releases nothing: `v1` and the package on PyPI move only with a manual release (README, "Versioning").
 
@@ -42,7 +47,8 @@ A merge releases nothing: `v1` and the package on PyPI move only with a manual r
   for the cross-repo rehearsal and rollback. A breaking change gets `v2`.
 - `scripts/` run as root on servers: keep them small, reviewed, and passing `shellcheck` (CI's Lint job).
 - Use LF line endings.
-- Commit, push, open a pull request and merge only when the user asks. Never commit on `main`.
+- Push, open a pull request and merge only when the user asks. Commit only when they ask, or when they ask for a whole
+  sprint: then one commit per finished task. Never commit on `main`.
 - Work is tracked in `TASKS.md`, `DONE_TASKS.md` and `CHANGELOG.md` at the repo root, in the format and with the rules
   of [examples/AGENTS.md](examples/AGENTS.md), "Backlog: TASKS.md and CHANGELOG.md".
 - **A review ends.** A finding reopens a finished sprint only if the sprint's own change is incomplete, broke something that worked, or

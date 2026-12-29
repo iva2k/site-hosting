@@ -29,6 +29,9 @@ The list belongs to whoever runs `site-hosting`: write it by hand, or generate i
 each command that needs it. A command never guesses names, so `site-hosting apache test` stops without a list.
 `server.host` is the SSH host GitHub reaches. `ssh` selects a workstation alias.
 Use `alias_of` for redirects and `www: false` for a single hostname.
+For parked names, set `server.parking` for the fallback or `parking` on an individual primary domain
+without a site. Aliases use their primary domain's choice. See [Parking pages](docs/server-setup.md#parking-pages)
+for the HTML files and installation commands.
 For the edge, keep `--config` for the edge settings and add `--sites FILE` to supply
 Apache domains from the inventory. Without a list the edge still reads `apache.domains`.
 
@@ -209,6 +212,20 @@ Breaking changes, such as removing an input, get `v2`. Each site switches when i
    above. Only **Release** can write repository contents. It moves both tags and creates the GitHub
    release before **Publish** requests approval for the `pypi` environment. At that point `v1` is
    already live. Review the release and its `SHA256SUMS` before approving.
+
+From the checkout, the terminal equivalent for a production release with the recorded rehearsal is
+
+```bash
+run=$(gh workflow run ci.yml --ref main -f target=pypi) &&
+bash .github/scripts/watch-release.sh "$run"
+```
+
+While approval is pending, the watcher leaves the run URL on the last line. Open it, choose
+**Review deployments**, select **pypi** and, after review, choose **Approve and deploy**.
+The watcher continues through verification and exits successfully only when CI succeeds.
+To resume after an interruption or follow a run started in the browser, pass its URL or numeric ID to
+`bash .github/scripts/watch-release.sh`. If the CLI returned no URL, find the existing run in
+[Actions](https://github.com/iva2k/site-hosting/actions/workflows/ci.yml) before continuing.
 
 Configure each index's trusted publisher for `iva2k/site-hosting`, workflow `ci.yml` and the matching
 GitHub environment. Restrict both environments to `main` and require a reviewer for `pypi`. Only

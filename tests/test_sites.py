@@ -21,6 +21,28 @@ class Sites(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "line [0-9]"):
                 parse(BASE + extra)
 
+    def test_parking(self):
+        for value in ("../secret", "/x", "sub/x", "x.html", "a b", "false", "[]", "''"):
+            with self.assertRaisesRegex(ValueError, "line 1: parking"):
+                parse(BASE.replace("example.test}", f"example.test, parking: {value}}}"))
+            with self.assertRaisesRegex(ValueError, "line 4: parking"):
+                parse(BASE + f"    parking: {value}")
+        for extra in ("alias_of: other.test", "site: {name: N, repo: a/b}"):
+            with self.assertRaisesRegex(ValueError, "line 4: parking"):
+                parse(BASE + "    parking: test\n    " + extra)
+        inv = parse(
+            BASE.replace("example.test}", "example.test, parking: fallback}")
+            + """    parking: soon
+  - {name: alias.test, alias_of: example.test, www: false}
+  - {name: other.test}
+"""
+        )
+        self.assertEqual(
+            inv.parking(),
+            {"*": "fallback", "example.test": "soon", "www.example.test": "soon", "alias.test": "soon"},
+        )
+        self.assertEqual(parse(BASE).parking(), {})
+
     def test_single(self):
         site = parse(BASE + "    www: false\n    site: {repo: test/site, name: Example}").primary("example.test")
         self.assertEqual(site.names, ["example.test"])

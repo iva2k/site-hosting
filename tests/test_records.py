@@ -11,6 +11,38 @@ from site_hosting import edge_deploy as deploy
 
 
 class Records(unittest.TestCase):
+    def test_empty_sites_stops_before_deploy(self):
+        for extra, message in (
+            ([], "--sites needs an inventory"),
+            (["--servers", "-"], "--servers excludes --sites"),
+        ):
+            with (
+                self.subTest(extra=extra),
+                patch.object(sys, "argv", ["deploy.py", "server", "--sites", "", *extra]),
+                patch.object(sys, "stderr", io.StringIO()) as errors,
+                patch.object(deploy, "load_servers") as servers,
+                patch.object(deploy, "deploy_one", return_value=0) as perform,
+                patch.object(deploy, "record_server") as record,
+            ):
+                with self.assertRaises(SystemExit) as stopped:
+                    deploy.main()
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn(message, errors.getvalue())
+                servers.assert_not_called()
+                perform.assert_not_called()
+                record.assert_not_called()
+
+    def test_sites_controls_recording(self):
+        for extra in ([], ["--sites", "tests/sites.yaml"]):
+            with (
+                self.subTest(extra=extra),
+                patch.object(sys, "argv", ["deploy.py", "server", *extra]),
+                patch.object(deploy, "deploy_one", return_value=0),
+                patch.object(deploy, "record_server") as record,
+            ):
+                self.assertEqual(deploy.main(), 0)
+                self.assertEqual(record.call_count, 0 if extra else 1)
+
     def test_explicit_overrides(self):
         data = json.dumps(
             {"servers": [{"target": "server", "config": "old.yaml", "port": 2200, "remote_dir": "other"}]}

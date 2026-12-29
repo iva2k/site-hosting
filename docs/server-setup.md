@@ -28,32 +28,73 @@ sudo site-hosting apache install --reinstall ports.conf status.conf
 Missing settings still get installed. The default :80 vhost stays while a `ports.conf` that needs
 changes is kept. Each replacement leaves a backup next to the original.
 Bare `--reinstall` replaces all changed settings, including a custom vhost. It keeps an existing
-page unless you supply `--page FILE`. To upgrade the old “Site pending” page and vhost together,
-review and install with `--reinstall 000-parking.conf index.html`. If Apache's port isn't 880, add `--port` to every
-command. The commands that `status` and `install` print include it.
+page unless you supply `--page FILE` or the installed page still matches its recorded hash.
+
+After Apache accepts the changes, the installer saves the port and SHA-256 hashes of the files it manages
+in `/etc/apache2/site-hosting.json` (root-owned, readable by everyone). It updates unchanged files on later
+installs. With a missing or damaged record it keeps unknown files. Releases 1.0.0 and 1.1.0 wrote no record.
+The first install recognizes their unedited files and updates them, also when it changes the pages or the port.
+
+`install`, `status` and `test` use `--port`, then the recorded port, then 880. With no valid record and a
+parking vhost on a different port, pass `--port` explicitly. Moving the vhost moves the marked loopback
+`Listen` that the installer added to `ports.conf`. Existing unmarked and edited listeners stay in place.
+Update individual sites and the edge separately when changing ports.
+
+#### Parking pages
 
 The packaged parking vhost serves the reserved name on every path except `/robots.txt`, which
-disallows crawling. (Without Apache's `alias` module, which Debian enables, only `/` shows it.) Its `parking.log` records the time and Host header only. To use your own HTML,
+disallows crawling. (Without Apache's `alias` module, which Debian enables, only `/` shows it.) Its `parking.log` records the time and Host header only.
+`apache status` counts the Host values in the last 1000 requests, most frequent first. Run it as root
+if the log is unreadable. This summary does not change the exit code.
+
+To use your own HTML,
 pass `--page FILE` at installation. The page answers every path, so put its styles, scripts and
 images inside the file: a separate `logo.png` or `style.css` next to it is not served. To change an existing page, add `--reinstall index.html`.
-Later runs keep that page.
+Later runs keep that page. Use `--page` on its own, without `--config` or `--pages`. If the server has named
+pages, change or clear those choices with an inventory first.
+
+To choose pages by name, supply an inventory explicitly. In [sites.EXAMPLE.yaml](../sites.EXAMPLE.yaml),
+uncomment `server.parking: welcome` to use `welcome.html` for unknown names and all parked names by default.
+Set `parking: soon` on a primary domain without a site to use `soon.html` for that domain, its `www` name
+if enabled, and all its aliases. Page names start with a letter or digit and contain up to 64 ASCII letters,
+digits, underscores or hyphens. Leave off the extension.
+
+```bash
+site-hosting apache status --config sites.yaml --pages ./pages
+sudo site-hosting apache install --config sites.yaml --pages ./pages
+site-hosting apache test --config sites.yaml
+```
+
+Supply every named HTML file in that directory. A missing file stops the install before anything changes.
+Apache selects a vhost with a fixed file for each group of names. When a choice changes, the installer removes
+unused managed pages. Review local edits first. With `--config`, `--reinstall index.html` allows replacing
+the set of parking pages, including edited ones.
+
+An explicit inventory without any `parking` fields restores the packaged page. Omitting `--config` from
+`install` or `status` reuses the recorded choices and installed pages, even if a default inventory exists.
+This is how the edge's server step keeps the pages. If a named copy is lost, supply the inventory and
+source directory again.
 
 You can keep your own `sites-available/000-parking.conf` and document root. While that vhost is
-kept, the installer skips `index.html` and `robots.txt` unless you name them in `--reinstall`. (With the unedited
-vhost of release 1.0.0, it still writes a missing `index.html`.) Load the vhost first on the edge's
+kept, the installer skips `index.html` and `robots.txt` unless you name them in `--reinstall`. Load the vhost first on the edge's
 Apache port (check `apache2ctl -S`) so unknown names reach it. Give it a `ServerName` that no site uses, such as
 `parking.invalid`: without one, Apache gives it the server's own hostname, and it hides a site of that name. Return HTTP 200 and include
 `Header always set X-Site-Hosting-Parking "1"`. Both `check` and `apache test` use this header
 to identify parking. `status` warns if the running fallback vhost omits it or answers anything but 200.
+
+#### Test Apache
 
 Run `site-hosting apache test --config sites.yaml` to compare what Apache answers on loopback, with the edge's
 HTTPS header, with the [site inventory](../README.md#site-inventory). It asks each name for `/` and passes when
 
 - a site's main name answers 200,
 - its other names, aliases included, answer 301 to exactly `https://<main name>/`,
-- a name without a site gets the parking page: 200 with `X-Site-Hosting-Parking`. So does a name that nobody has,
-- no name serves Apache's status page, and Apache listens on the ports of its vhosts. A port whose only vhost is for
-  one address, such as `127.0.0.1:881`, isn't checked.
+- a name without a site and a name that nobody has get 200 with `X-Site-Hosting-Parking` set to
+  `page=NAME` for their inventory choice, or `1` for the unnamed page. The separate `check` command
+  only requires the header to be present,
+- no name serves Apache's status page, and every distinct vhost address and numeric port accepts
+  a connection, including exact IPv4 and IPv6 addresses. Wildcard addresses use IPv4 loopback.
+  This listener check also covers vhosts outside the inventory.
 
 Any other answer fails and is shown next to the expected one. The exit code is 1 then, and 2 without an inventory.
 A vhost on the port that the inventory lacks gives a warning and leaves the exit code alone.
@@ -73,6 +114,10 @@ A server set up with the earlier `127.0.0.1:8080` moves without a break: add `Li
 every site's vhost with both ports (`<VirtualHost *:8080 *:880>`); set the edge config's `apache.url` to
 `http://127.0.0.1:880` and deploy the edge; then drop 8080 from `ports.conf` and the vhosts. The edge's server step
 keeps whichever port `apache.url` names.
+
+Before moving to another port, look at `ports.conf`. If the old `Listen` has the comment `# Added by site-hosting`
+above it, delete that comment line. Otherwise the server step, which runs before the edge deploy, removes the old
+`Listen`, and every site answers 502 until the edge uses the new port. Drop the old `Listen` by hand at the end.
 
 ### 2. Put the scripts on the server
 
@@ -130,6 +175,11 @@ Run `add`, `new-key` and `apply-conf` in a terminal so sudo can prompt when a co
 With `--server`, SSH provides the server terminal. For an interrupted launch repeat the command
 with the same options, even if it already created an empty repository. Use `site-hosting apply-conf`
 to review changed vhosts. A site with conf_command prints its own installer for you to run.
+
+If the domain had its own `parking` page, the parking vhost still claims its names and would hide the site.
+`plan`, `add` and `apply-conf` then stop. Replace `parking` with the `site` in the inventory and run
+`sudo site-hosting apache install --config sites.yaml --pages ./pages` first. `site-apply-conf.sh`, run by hand,
+doesn't check this.
 
 ### Manual setup
 

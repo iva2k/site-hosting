@@ -43,8 +43,8 @@ fix that belongs to no task, opens with its summary.
 * `[#2253] [#2259] Complete live fix/store and recheck reporting`
 * `File the backlog review-state sprint [#2302]-[#2313]` - new tasks
 
-The chat block carries this one line. An agent that commits directly adds the
-trailers its own harness requires below it, but default mode is no trailer.
+The chat block carries this one line. No attribution: no `Co-Authored-By` or
+other trailer, also when an agent commits directly.
 
 ## Backlog: TASKS.md and CHANGELOG.md
 
@@ -95,7 +95,8 @@ can read and write and that people edit by hand. Keep to it exactly: a tool pars
   ```
 
 - **Task row:** one line: `* [ ] <id> | P<1-5> | [TAG] ... Title. #### details | <blocked_by ids>`. The checkbox is
-  `[x]` once done. IDs have at least three digits, padded with zeros (`023`, `123`, `1234`), and are never reused; take
+  `[x]` once done. IDs have at least three digits, padded with zeros (`023`, `123`, `1234`), and are never reused, nor
+  changed once they are on GitHub; take
   the `_next_id` row's ID for a new task and bump that row, which stays the last row of `## Todo`. P1 is the most
   urgent. Leading tags say the kind: `[FEATURE]`, `[BUG]`, `[OPS]` (server work), `[DOCS]`, `[DESIGN]` (a decision with
   options), `[HUMAN]` (only the user can do it: an account, a payment, a secret, a sign-in), `[IDEA]`. Everything after
@@ -116,8 +117,9 @@ can read and write and that people edit by hand. Keep to it exactly: a tool pars
   apart for a reader, and Markdown renders it the same.
 - **Sprints:** each level-3 header is a sprint, and the rows under it are its tasks. A sprint not started is
   `[Sprint]`, or `[Sprint<N>]` once its place in the plan is set. When its first task starts, it becomes
-  `[Sprint<N> <YYYY-MMDD>]` with today's date: it keeps its planned number, or else takes the next one. Numbers are
-  never reused. A paragraph under the header is its preamble. Headers without a sprint tag, such as `### [Parked]` and
+  `[Sprint<N> <YYYY-MMDD>]` with today's date: it keeps its planned number, or else takes the next one. Sprint
+  numbers only order the changelog and may still change until the sprint is under `## Done`, for example when another
+  one has to finish first. So docs name tasks by id, never a sprint by number. A paragraph under the header is its preamble. Headers without a sprint tag, such as `### [Parked]` and
   `### [Declined]`, only group rows and are never archived.
 - **Review state:** finishing a task sets `[TO_REVIEW <id>]` right after the sprint tag (replacing any other review
   tag). When the user has reviewed the finished work, the tag becomes `[REVIEWED <YYYY-MMDD> <reviewer>]`, with the

@@ -13,6 +13,8 @@ services:
         aliases: [example.test, www.example.test]
     healthcheck:
       test: ["CMD", "bash", "-c", "read -r name < /proc/1/comm && [[ $$name == sshd ]]"]
+      # Apache integration checks run before sshd starts. Allow the full compose wait window.
+      start_period: 30s
       interval: 1s
       retries: 30
   traefik:

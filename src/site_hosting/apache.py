@@ -3,25 +3,32 @@
 import difflib
 import hashlib
 import http.client
+import json
 import os
 import re
 import shlex
 import shutil
 import socket
 import subprocess
+import sys
+import tempfile
 import time
+from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import resource
 from .checks import APACHE, answer, expected
-from .sites import DEFAULT, load
+from .sites import DEFAULT, DOMAIN, PAGE_NAME, load
 
 PARK = APACHE / "sites-available/000-parking.conf"
 LINK = APACHE / "sites-enabled/000-parking.conf"
 PAGE = Path("/var/www/site-hosting-parking/index.html")
 PORTS = APACHE / "ports.conf"
 STATUS = APACHE / "mods-available/status.conf"
-# The page and vhost that 1.0.0 installed. If nobody edited them, say how to replace them.
+PARKING_LOG = Path("/var/log/apache2/parking.log")
+RECORD = APACHE / "site-hosting.json"
+# What 1.0.0 and 1.1.0 wrote. Only they left no record, so this list is complete. Never update it with a template.
 OLD_PAGE = "<!doctype html><title>Site pending</title><p>Site pending</p>\n"
 OLD_VHOST = """<VirtualHost *:{port}>
     ServerName parking.invalid
@@ -36,6 +43,28 @@ OLD_VHOST = """<VirtualHost *:{port}>
     Header always set X-Robots-Tag "noindex, nofollow"
 </VirtualHost>
 """
+OLD_VHOST_1_1 = """<VirtualHost *:{port}>
+    ServerName parking.invalid
+    DocumentRoot {root}
+    <IfModule alias_module>
+        AliasMatch "^/(?!robots[.]txt$).*" "{page}"
+    </IfModule>
+    <Directory {root}>
+        Options None
+        AllowOverride None
+        Require all granted
+    </Directory>
+    Header always set X-Site-Hosting-Parking "1"
+    Header always set Cache-Control "no-store"
+    Header always set X-Robots-Tag "noindex, nofollow"
+    CustomLog ${{APACHE_LOG_DIR}}/parking.log "%t %{{Host}}i"
+</VirtualHost>
+"""
+OLD_HASHES = {
+    "index.html": "dae33da9c1519fec9b6761daa92b2f2d582f5d0d78cf1ef5062a7a0392bbc7b5",  # 1.1.0's page
+    "status.conf": "e4dddc8215c7e2e87c2817303f8393ec98ce61e5520886c6d8cfd18bf53ed9ac",
+    "robots.txt": "331ea9090db0c9f6f597bd9840fd5b171830f6e0b3ba1cb24dfa91f0c95aedc1",
+}
 KEPT = 3  # exit code: nothing to do except files the operator changed, which stay
 
 
@@ -61,38 +90,193 @@ def listens(port, ports):
     return re.findall(rf"(?im)^\s*Listen\s+((?:\S+:)?{port})(?:\s|$)", "\n".join(texts))
 
 
-def settings(port, page):
-    ports = PORTS.read_text()
-    ports = re.sub(r"(?im)^(\s*Listen\s+(?:\S+:)?80(?:\s+http)?[ \t]*)$", r"# \1", ports)
-    # A second Listen on the same port fails, so look in every file that may hold one.
-    found = listens(port, ports)
-    if not found:
-        ports += f"\nListen 127.0.0.1:{port}\n"
-    elif f"127.0.0.1:{port}" not in found:
-        print(f"Keeping Listen {', '.join(found)}, which other hosts may reach. The edge needs 127.0.0.1:{port}")
+@dataclass
+class Record:
+    port: int
+    hashes: dict[str, str] = field(default_factory=dict)
+    parking: dict[str, str] = field(default_factory=dict)
+
+    def save(self):
+        # The Apache config directory belongs to root. Readers must see either complete record.
+        with tempfile.NamedTemporaryFile(dir=RECORD.parent, delete=False) as out:
+            tmp = Path(out.name)
+        try:
+            tmp.write_bytes((json.dumps(vars(self), sort_keys=True, indent=2) + "\n").encode())
+            tmp.chmod(0o644)
+            tmp.replace(RECORD)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def read_record():
+    try:
+        data = json.loads(RECORD.read_bytes())
+        if not isinstance(data, dict) or set(data) != {"port", "hashes", "parking"}:
+            return None
+        port, hashes = data["port"], data["hashes"]
+        if type(port) is not int or not 1 <= port <= 65535 or not isinstance(hashes, dict):
+            return None
+        parking = data["parking"]
+        if not isinstance(parking, dict) or not all(
+            (host == "*" or re.fullmatch(DOMAIN, host.removeprefix("www.")) or re.fullmatch(DOMAIN, host))
+            and isinstance(page, str)
+            and re.fullmatch(PAGE_NAME, page)
+            for host, page in parking.items()
+        ):
+            return None
+        if all(isinstance(h, str) and re.fullmatch("[0-9a-f]{64}", h) for h in hashes.values()):
+            return Record(port, hashes, parking)
+    except (FileNotFoundError, ValueError):
+        pass
+    return None
+
+
+def vhost_ports(text):
+    for addresses in re.findall(r"(?im)^\s*<VirtualHost\s+([^>]+)>", text):
+        yield from map(int, re.findall(r":(\d+)(?=\s|$)", addresses))
+
+
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def owned(record, path, old):
+    """Whether we wrote this file: as recorded, or without a record exactly as 1.0.0 or 1.1.0 did."""
+    if record:
+        return record.hashes.get(path.name) == digest(old)
+    if path == PARK:
+        return any(
+            old == vhost.format(port=port, root=PAGE.parent, page=PAGE)
+            for vhost in (OLD_VHOST, OLD_VHOST_1_1)
+            for port in vhost_ports(old)
+        )
+    return path == PAGE and old == OLD_PAGE or OLD_HASHES.get(path.name) == digest(old)
+
+
+def listener(port):
+    return f"# Added by site-hosting\nListen 127.0.0.1:{port}\n"
+
+
+def marker(page):
+    return f"page={page}" if page else "1"
+
+
+def page_paths(parking):
     return {
-        PORTS: ports,
-        STATUS: "# Keep mod_status available without a public handler.\nExtendedStatus On\n",
-        PARK: f"""<VirtualHost *:{port}>
-    ServerName parking.invalid
-    DocumentRoot {PAGE.parent}
+        page: PAGE if page == parking.get("*") else PAGE.with_name(f"parking-{page}.html")
+        for page in {parking.get("*"), *parking.values()}
+    }
+
+
+def parking_vhost(port, names, page, path):
+    # Apache chooses the vhost. No part of the request is interpolated into a filename.
+    aliases = "".join(f"    ServerAlias {host}\n" for host in names[1:])
+    index = ""
+    if path != PAGE:
+        index = f"""    <IfModule dir_module>
+        DirectoryIndex disabled
+        DirectoryIndex {path.name}
+    </IfModule>
+"""
+    return f"""<VirtualHost *:{port}>
+    ServerName {names[0]}
+{aliases}{index}    DocumentRoot {PAGE.parent}
     <IfModule alias_module>
-        AliasMatch "^/(?!robots[.]txt$).*" "{PAGE}"
+        AliasMatch "^/(?!robots[.]txt$).*" "{path}"
     </IfModule>
     <Directory {PAGE.parent}>
         Options None
         AllowOverride None
         Require all granted
     </Directory>
-    Header always set X-Site-Hosting-Parking "1"
+    Header always set X-Site-Hosting-Parking "{marker(page)}"
     Header always set Cache-Control "no-store"
     Header always set X-Robots-Tag "noindex, nofollow"
     CustomLog ${{APACHE_LOG_DIR}}/parking.log "%t %{{Host}}i"
 </VirtualHost>
-""",
-        PAGE: (page or resource("apache/parking.html")).read_text("utf-8"),
+"""
+
+
+def parking_config(port, parking):
+    groups = {parking.get("*"): ["parking.invalid"]}
+    for name, page in sorted(parking.items()):
+        if name != "*":
+            groups.setdefault(page, []).append(name)
+    paths = page_paths(parking)
+    return "".join(parking_vhost(port, names, page, paths[page]) for page, names in groups.items())
+
+
+def parking_files(options, previous):
+    if options.config is None:
+        if options.pages:
+            raise ValueError("--pages requires --config")
+        if previous and options.page:
+            raise ValueError("--page cannot override inventory parking. Use --config and --pages")
+        parking = previous
+    else:
+        if options.page:
+            raise ValueError("--page cannot be used with --config. Use --pages DIR")
+        parking = load(options.config).parking()
+        if parking and not options.pages:
+            raise ValueError("parking pages need --pages DIR with a NAME.html for each choice")
+    files = {}
+    for page, path in sorted(page_paths(parking).items(), key=lambda item: item[1]):
+        if page is None:
+            source = options.page or resource("apache/parking.html")
+        elif options.config is None:
+            if not path.is_file() or path.is_symlink():
+                raise ValueError(f"missing recorded parking page {path}. Supply --config and --pages")
+            continue  # Installed copies stay in place, also on an edge deploy.
+        else:
+            source = options.pages / f"{page}.html"
+        files[path] = source.read_bytes().decode()
+    for path in sorted(set(page_paths(previous).values()) - set(page_paths(parking).values())):
+        files[path] = None
+    return parking, files
+
+
+def settings(port, parking, record=None):
+    ports = PORTS.read_text()
+    ports = re.sub(r"(?im)^(\s*Listen\s+(?:\S+:)?80(?:\s+http)?[ \t]*)$", r"# \1", ports)
+    if record and port != record.port:
+        # Preserve every pre-existing or edited listener, even on the old port.
+        ports = re.sub("^" + re.escape(listener(record.port)), "", ports, count=1, flags=re.M)
+    # A second Listen on the same port fails, so look in every file that may hold one.
+    found = listens(port, ports)
+    if not found:
+        ports += ("" if ports.endswith("\n\n") else "\n") + listener(port)
+    elif f"127.0.0.1:{port}" not in found:
+        print(f"Keeping Listen {', '.join(found)}, which other hosts may reach. The edge needs 127.0.0.1:{port}")
+    return {
+        PARK: parking_config(port, parking or {}),
+        PORTS: ports,
+        STATUS: "# Keep mod_status available without a public handler.\nExtendedStatus On\n",
         PAGE.with_name("robots.txt"): "User-agent: *\nDisallow: /\n",
     }
+
+
+def parking_requests():
+    """Read only the end of the log. The Host value is untrusted, including its encoding."""
+    try:
+        with PARKING_LOG.open("rb") as log:
+            offset = log.seek(0, os.SEEK_END)
+            chunks = []
+            lines = 0
+            while offset and lines <= 1000:
+                size = min(offset, 65536)
+                offset -= size
+                log.seek(offset)
+                chunk = log.read(size)
+                chunks.append(chunk)
+                lines += chunk.count(b"\n")
+    except OSError:
+        print(f"Cannot read {PARKING_LOG}. Run apache status as root to see parking requests.")
+        return
+    requests = b"".join(reversed(chunks)).removesuffix(b"\n").split(b"\n")[-1000:]
+    counts = Counter(line.partition(b"] ")[2] for line in requests if line.startswith(b"[") and b"] " in line)
+    print(f"Parking requests by Host (last {sum(counts.values())}):")
+    for name, count in counts.most_common():
+        print(f"{count:5}  {name.decode('utf-8', 'backslashreplace')!a}")
 
 
 def check_parking(port):
@@ -108,85 +292,143 @@ def check_parking(port):
         print(f"Warning: an unknown name gets {got} on port {port}, expected {want}. Check the first vhost.")
 
 
-def replacing(options, *paths):
-    """The complete command that replaces these files. Without --port it would move them to 880."""
-    # A named --reinstall keeps ports.conf, so name it when the vhost needs a new Listen.
-    if PARK in paths and not listens(options.port, PORTS.read_text()):
-        paths = (PORTS, *paths)
-    page = ["--page", str(options.page)] if options.page and PAGE in paths else []
-    args = ["--port", str(options.port), *page, "--reinstall", *(path.name for path in paths)]
-    return "sudo site-hosting apache install " + shlex.join(args)
-
-
-def warn_other_port(options, vhost):
-    """Say so when the kept vhost is on another port in use: --port may be missing or wrong."""
-    found = re.search(r"(?im)^\s*<VirtualHost\s[^>]*:(\d+)\s*>", vhost)
-    ports = PORTS.read_text()
-    if found and not listens(options.port, ports) and listens(found[1], ports):
-        print(
-            f"Warning: {PARK} is for port {found[1]}, and Apache has no Listen for port {options.port}. "
-            f"If the edge uses port {found[1]}, add --port {found[1]} instead of replacing files"
+def refuse_parked(names):
+    """Stop a launch while the parking vhost, which Apache loads first, still claims the site's names."""
+    record = read_record()
+    if not record or not LINK.is_file():
+        return
+    # An operator's own vhost may no longer have the recorded names.
+    claimed = re.findall(r"(?im)^\s*Server(?:Name|Alias)\s+(\S+)", LINK.read_text("utf-8", "replace"))
+    hidden = [name for name in names if name in record.parking and name in claimed]
+    if hidden:
+        raise ValueError(
+            f"{LINK} still shows a parking page for {', '.join(hidden)}, which would hide the site. "
+            "First install the parking choices of the inventory that has the site: "
+            "sudo site-hosting apache install --config FILE --pages DIR "
+            "(without --pages if it has no parking fields)"
         )
 
 
-def hint_old_page(options):
-    if PAGE.is_file() and PAGE.read_bytes() == OLD_PAGE.encode():
-        print(f"{PAGE} is the page of release 1.0.0. For the new one: {replacing(options, PARK, PAGE)}")
+def replacing(options, *paths):
+    args = ["--port", str(options.port)]
+    if options.config is not None:
+        args += ["--config", options.config]
+        if options.pages:
+            args += ["--pages", str(options.pages)]
+    if options.page and (PAGE in paths or PARK in paths):
+        args += ["--page", str(options.page)]
+    # Repeat the names given: a kept vhost and a kept page can only be replaced together.
+    args += ["--reinstall", *dict.fromkeys([*(options.reinstall or ()), *(path.name for path in paths)])]
+    return "sudo site-hosting apache install " + shlex.join(args)
 
 
-def install(options):
-    desired = settings(options.port, options.page)
+def install(options, record=None):
+    previous = record.parking if record else {}
+    parking, pages = parking_files(options, previous)
+    desired = {**settings(options.port, parking, record), **pages}
+    proposed = Record(options.port, record.hashes.copy() if record else {}, parking)
     selected = options.reinstall or ()
     replace_all = options.reinstall == []  # bare --reinstall
     changed = {}
     skipped = False
     custom_vhost = False
+    keep_port = False
+    # Decide the vhost before moving its listener or touching its document root.
     for path, text in desired.items():
-        # Decide the vhost first. A retained vhost owns its entire document root, except for files named.
+        if custom_vhost and path in pages and options.config is not None:
+            continue  # Choice changes and their vhost must be installed together.
         if custom_vhost and path.parent == PAGE.parent and path.name not in selected:
-            released = PARK.read_text("utf-8") == OLD_VHOST.format(port=options.port, root=PAGE.parent)
-            # The vhost of 1.0.0 serves this page, so a missing one is written back.
-            if not (path == PAGE and released and not PAGE.exists()):
-                if path == PAGE and options.page:
-                    print(f"Ignoring --page: {PARK} is kept. To write {PAGE} anyway: {replacing(options, PAGE)}")
-                elif path == PAGE and released:
-                    hint_old_page(options)  # not for an operator's own vhost, which the hint would replace
-                continue
+            if path == PAGE and options.page:
+                print(f"Ignoring --page: {PARK} is kept. To write {PAGE} anyway: {replacing(options, PAGE)}")
+            continue
+        if path == PORTS and keep_port:
+            if PORTS.read_text() != text:
+                print(f"Keeping {PORTS}, since the kept {PARK.name} is on another port than {options.port}")
+            continue
         if path.is_symlink():
             raise ValueError(f"refusing to replace symlink {path}")
-        old = path.read_text("utf-8") if path.exists() else None
+        old = path.read_bytes().decode() if path.exists() else None
+        managed = old is not None and owned(record, path, old)
         if old == text:
+            if text is None or (path == PAGE and options.page):
+                proposed.hashes.pop(path.name, None)
+            elif managed or path.name in selected or (path in pages and PAGE.name in selected):
+                proposed.hashes[path.name] = digest(text)
             continue
-        if path == PAGE and old is not None and not options.page and path.name not in selected:
-            hint_old_page(options)
+        if (
+            path == PAGE
+            and old is not None
+            and not managed
+            and not options.page
+            and options.config is None
+            and path.name not in selected
+        ):
             continue  # the operator's own parking page
-        print(
-            "".join(
-                difflib.unified_diff((old or "").splitlines(True), text.splitlines(True), str(path), "proposed")
+        diff = "".join(
+            difflib.unified_diff(
+                (old or "").splitlines(True),
+                (text or "").splitlines(True),
+                str(path),
+                "removed" if text is None else "proposed",
             )
         )
+        encoding = sys.stdout.encoding or "utf-8"
+        print(diff.encode(encoding, "backslashreplace").decode(encoding))
         if (
             old is None
-            or replace_all
+            or (replace_all and (path not in pages or options.page))
+            or (path in pages and PAGE.name in selected)
             or path.name in selected
-            or (not selected and (path == PORTS or stock(path)))
+            or (path == PORTS and (not selected or PARK in changed))
+            or (path != PORTS and (managed or (not selected and stock(path))))
         ):
             changed[path] = text
+            if text is None or (path == PAGE and options.page):
+                proposed.hashes.pop(path.name, None)
+            else:
+                proposed.hashes[path.name] = digest(text)
         else:
-            print(f"Keeping {path}. To replace it after a review: {replacing(options, path)}")
+            targets = [PAGE if path in pages else path]
+            if path in pages and options.config is not None and PARK in changed:
+                targets.insert(0, PARK)
+            print(f"Keeping {path}. To replace it after a review: {replacing(options, *targets)}")
+            if path in pages and options.config is not None:
+                print("Nothing was changed: the parking pages and their vhost are installed together")
+                return KEPT  # Never advertise a page choice if we could not install its file.
             skipped = True
             if path == PARK:
                 custom_vhost = True
-                warn_other_port(options, old)
+                proposed.parking = previous
+                # The edge takes port 80, and a vhost without a number serves every port: neither says
+                # that Apache belongs on another port than the one asked for.
+                other = set(vhost_ports(old)) - {80}
+                keep_port = bool(other) and options.port not in other and PORTS.name not in selected
+                if keep_port and record:
+                    proposed.port = record.port
     link = LINK.resolve() != PARK
     if link and (LINK.exists() or LINK.is_symlink()):
         raise ValueError("unexpected parking link: " + str(LINK))
     if link:
         print("Enable", PARK)
+    save_record = proposed != record and (record is not None or not keep_port)
     if options.action == "status":
+        if save_record and not (skipped or link or changed):
+            print(f"{RECORD} is missing or out of date. Run apache install with the same options to write it")
         if custom_vhost:
             check_parking(options.port)
-        return 1 if link or changed else KEPT * skipped
+        return 1 if link or changed or (save_record and not skipped) else KEPT * skipped
+    apply_changes(
+        options,
+        changed,
+        link,
+        PORTS in changed or PORTS.read_text("utf-8") == desired[PORTS],
+        proposed if save_record else None,
+    )
+    return KEPT * skipped
+
+
+def apply_changes(options, changed, link, converted, record):
+    """Roll back the settings and page removals together if Apache or the record write fails."""
     if not hasattr(os, "geteuid") or os.geteuid() != 0:
         raise ValueError("run sudo site-hosting apache install")
     backups: dict[Path, Path | None] = {}
@@ -194,7 +436,6 @@ def install(options):
     disabled = None
     restarted = False
     # A kept ports.conf may still listen on 80 only, so its default vhost stays too.
-    converted = PORTS in changed or PORTS.read_text("utf-8") == desired[PORTS]
     try:
         if (
             converted
@@ -212,17 +453,24 @@ def install(options):
                 backup = path.with_name(path.name + ".bak-" + str(time.time_ns()))
                 shutil.copy2(path, backup)
             backups[path] = backup
-            path.write_bytes(text.encode())
-            path.chmod(0o644)
+            if text is None:
+                path.unlink()
+            else:
+                path.write_bytes(text.encode())
+                path.chmod(0o644)
         if link:
             LINK.symlink_to(PARK)
-        if link or changed or options.restart or disabled:
+        reload = link or changed or options.restart or disabled
+        if reload or record:
             subprocess.run(apache2ctl("configtest"), check=True)
+        if reload:
             restarted = True
             subprocess.run(
                 ["systemctl", "restart" if options.restart or PORTS in changed else "reload", "apache2"],
                 check=True,
             )
+        if record:
+            record.save()
     except BaseException:
         if disabled and not default.exists():
             default.symlink_to(disabled)
@@ -236,7 +484,6 @@ def install(options):
         if restarted:  # a failed restart leaves Apache stopped
             subprocess.run(["systemctl", "restart", "apache2"])
         raise
-    return KEPT * skipped
 
 
 def listed(output, port):
@@ -255,7 +502,7 @@ def listed(output, port):
     return names
 
 
-def names(options):
+def inventory_for_test(options):
     """Every name of the inventory with its primary domain, after a name that nobody has."""
     try:
         inventory = load(options.config)
@@ -266,6 +513,10 @@ def names(options):
             f"apache test needs the site inventory: pass --config FILE, or - for stdin, or save it as {DEFAULT}. "
             "sites.EXAMPLE.yaml shows the format"
         ) from None
+    return inventory
+
+
+def names(inventory):
     hosts = {name: inventory.primary(d.name) for d in inventory.domains.values() for name in d.names}
     unknown = "unassigned.invalid"
     while unknown in hosts:
@@ -284,8 +535,19 @@ def probe(port, name, url):
         conn.close()
 
 
+def listeners(output):
+    """Addresses head single vhosts and groups alike. A wildcard port has no endpoint to probe."""
+    endpoints = set()
+    for host, port in re.findall(r"(?m)^[ \t]*(\*|[0-9.]+|\[[0-9a-fA-F:.%]+\]):(\d+)[ \t]+", output):
+        address = "127.0.0.1" if host == "*" else host.strip("[]")
+        endpoints.add((address, int(port)))
+    return sorted(endpoints)
+
+
 def test(options):
-    hosts = names(options)  # first: it may come from stdin
+    inventory = inventory_for_test(options)  # first: it may come from stdin
+    hosts = names(inventory)
+    parking = inventory.parking()
     subprocess.run(apache2ctl("configtest"), check=True)
     output = subprocess.check_output(apache2ctl("-S"), text=True, stderr=subprocess.STDOUT)
     failed = False
@@ -299,6 +561,11 @@ def test(options):
             got, want = answer(status, headers), expected(main, name)
             if got != want:
                 problems.append(f"/ {got}, expected {want}")
+            elif want.parked:
+                actual = headers.get("X-Site-Hosting-Parking")
+                wanted = marker(parking.get(name, parking.get("*")))
+                if actual != wanted:
+                    problems.append(f"/ parking header {actual!a}, expected {wanted!a}")
         try:
             _, _, body = probe(options.port, name, "/server-status")
         except (OSError, http.client.HTTPException) as error:
@@ -314,17 +581,28 @@ def test(options):
     for name in sorted(listed(output, options.port) - hosts.keys()):
         if not name.endswith(".invalid"):
             print(f"Warning: Apache has a vhost for {name}, which is not in the inventory")
-    for port in set(re.findall(r"(?:\*:|port )(\d+)\b", output)):
+    for address, port in listeners(output):
         try:
-            with socket.create_connection(("127.0.0.1", int(port)), timeout=2):
+            with socket.create_connection((address, port), timeout=2):
                 pass
         except OSError:
-            print("no listener on " + port)
+            host = f"[{address}]" if ":" in address else address
+            print(f"no listener on {host}:{port}")
             failed = True
     return int(failed)
 
 
 def manage(options):
+    record = read_record()
+    if options.port is None:
+        if not record and PARK.is_file() and any(p != 880 for p in vhost_ports(PARK.read_text("utf-8"))):
+            raise ValueError(f"{PARK} uses a non-default port and no valid record exists. Pass --port explicitly")
+        options.port = record.port if record else 880
     if not 1 <= options.port <= 65535:
         raise ValueError("invalid Apache port")
-    return test(options) if options.action == "test" else install(options)
+    if options.action == "test":
+        return test(options)
+    result = install(options, record)
+    if options.action == "status":
+        parking_requests()
+    return result

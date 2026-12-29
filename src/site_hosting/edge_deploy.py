@@ -373,7 +373,7 @@ def main(diff_only: bool = False) -> int:
     args = parser.parse_args()
     args.records = None
     if args.servers:
-        if args.forget or args.sites:
+        if args.forget or args.sites is not None:
             parser.error("--servers excludes --sites and --forget")
         args.no_record = True
         args.records = load_servers(args.servers)
@@ -404,9 +404,11 @@ def main(diff_only: bool = False) -> int:
         parser.error("invalid server ref")
     if diff_only and (args.list or args.forget or args.server_only or args.render_only):
         parser.error("diff takes only a server and rendering options")
-    if args.sites:
+    if args.sites is not None:
         from site_hosting.sites import load
 
+        if args.sites == "":
+            parser.error("--sites needs an inventory file or - for stdin")
         args.inventory = load(args.sites)
         args.ssh_target = args.ssh_target or args.inventory.server["ssh"]
         args.remote_dir = args.remote_dir or args.inventory.server["edge_dir"]
@@ -457,7 +459,7 @@ def main(diff_only: bool = False) -> int:
         and not diff_only
         and args.render_only is None
         and not args.server_only
-        and not args.sites
+        and args.sites is None
         and not args.no_record
     ):
         record_server(args)
