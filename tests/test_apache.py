@@ -8,6 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from site_hosting import apache, cli
+from site_hosting import operations as ops
+from site_hosting.sites import load
 
 
 class ApacheTest(unittest.TestCase):
@@ -547,6 +549,37 @@ class Status(unittest.TestCase):
         self.assertFalse(named.exists())
         self.assertEqual(apache.PAGE.read_bytes(), Path("apache/parking.html").read_bytes())
         self.assertEqual(apache.read_record().parking, {})
+
+    def test_launch_of_parked_name(self):
+        config = self.root / "sites.yaml"
+        (self.root / "soon.html").write_text("soon")
+        alias = " - {name: alias.test, alias_of: special.test}\n"
+        config.write_text(
+            "server: {host: server}\ndomains:\n - {name: special.test, parking: soon}\n"
+            " - {name: other.test, parking: soon}\n" + alias
+        )
+        self.assertEqual(self.install(config=str(config), pages=self.root), 0)
+        config.write_text(
+            "server: {host: server}\ndomains:\n - {name: special.test, site: {name: S, repo: test/site}}\n"
+            " - {name: other.test, parking: soon}\n" + alias
+        )
+        inventory = load(str(config))
+        site = inventory.domains["special.test"]
+        for launch in (lambda: ops.plan(inventory, site), lambda: ops.apply(inventory, ["special.test"])):
+            with (
+                patch.object(ops, "root_command", return_value=[]),
+                patch.object(ops.subprocess, "run") as run,
+                self.assertRaisesRegex(ValueError, "special.test, .*alias.test.*apache install --config"),
+            ):
+                launch()
+            run.assert_not_called()
+        apache.refuse_parked(["unrelated.test"])
+        self.assertEqual(self.install(config=str(config), pages=self.root), 0)
+        apache.refuse_parked(ops.site_names(inventory, site))
+        with self.assertRaisesRegex(ValueError, "other.test"):
+            apache.refuse_parked(["other.test"])
+        apache.PARK.write_text("operator vhost")  # the record still has the name, the vhost doesn't
+        apache.refuse_parked(["other.test"])
 
     def test_page_sources(self):
         config = self.root / "sites.yaml"

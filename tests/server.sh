@@ -290,6 +290,13 @@ code=0
 bin/site-hosting apache test --config "$parked" >/tmp/plan || code=$?
 [[ $code == 1 ]]
 grep -F "parking header 'page=welcome', expected '1'" /tmp/plan
+# A launch stops while the parking vhost still claims the name.
+sed 's|{name: special.test, parking: soon}|{name: special.test, site: {name: Special, repo: test/special}}|' \
+  /tmp/choices.yaml >/tmp/launch.yaml
+code=0
+bin/site-hosting apply-conf special.test --config /tmp/launch.yaml 2>/tmp/error || code=$?
+[[ $code == 2 ]]
+grep -F 'still shows a parking page for special.test' /tmp/error
 bin/site-hosting apache install --config "$parked"
 sleep 1
 [[ ! -e $root/parking-soon.html ]]

@@ -267,6 +267,23 @@ def check_parking(port):
         print(f"Warning: an unknown name gets {got} on port {port}, expected {want}. Check the first vhost.")
 
 
+def refuse_parked(names):
+    """Stop a launch while the parking vhost, which Apache loads first, still claims the site's names."""
+    record = read_record()
+    if not record or not LINK.is_file():
+        return
+    # An operator's own vhost may no longer have the recorded names.
+    claimed = re.findall(r"(?im)^\s*Server(?:Name|Alias)\s+(\S+)", LINK.read_text("utf-8", "replace"))
+    hidden = [name for name in names if name in record.parking and name in claimed]
+    if hidden:
+        raise ValueError(
+            f"{LINK} still shows a parking page for {', '.join(hidden)}, which would hide the site. "
+            "First install the parking choices of the inventory that has the site: "
+            "sudo site-hosting apache install --config FILE --pages DIR "
+            "(without --pages if it has no parking fields)"
+        )
+
+
 def replacing(options, *paths):
     args = ["--port", str(options.port)]
     if options.config is not None:

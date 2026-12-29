@@ -13,7 +13,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import agents, interactive, resource
+from . import agents, apache, interactive, resource
 from .checks import SHARED, check, conf_current, deployed, privileged, request, site_owner
 from .sites import Domain, Inventory
 
@@ -35,6 +35,10 @@ def root_command():
     if prefix is None:
         raise ValueError("sudo is required")
     return prefix
+
+
+def site_names(inventory, domain):
+    return [name for member in inventory.group(domain) for name in member.names]
 
 
 def apply(inventory, names, shared=False):
@@ -59,6 +63,7 @@ def apply(inventory, names, shared=False):
             else:
                 if conf_current(domain, contents):
                     continue
+        apache.refuse_parked(site_names(inventory, domain))
         if domain.site.get("conf_command"):
             print(domain.site["conf_command"])
         else:
@@ -113,6 +118,7 @@ def runtime():
 
 def plan(inventory: Inventory, d: Domain):
     repo = d.site["repo"]
+    apache.refuse_parked(site_names(inventory, d))
     print(f"{repo} ({d.site['path']}) -> https://{d.canonical}/ via {inventory.server['host']}")
     if (
         not shutil.which("gh")

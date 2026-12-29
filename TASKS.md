@@ -186,7 +186,7 @@ Closed 2026-12-28 by the user with [#077]: the inventory ended the guessing in `
 
 ## Todo
 
-### [Sprint13 2026-1228] [TO_REVIEW 085] Apache: one tool for the server level, with the client's own parking pages
+### [Sprint13 2026-1228] [TO_REVIEW 086] Apache: one tool for the server level, with the client's own parking pages
 
 Decided 2026-12-28 by the user: this package manages Apache's port, status page and parking page alone, so that a client needs no Apache scripts of its own. It brings a default parking page, which a client can replace for all names or for single ones. [#065] and [#066] are follow-ups from the Sprint12 review of 2026-12-28. Nothing here blocks Sprint12.
 
@@ -216,7 +216,7 @@ Two releases belong to this sprint, each a step of the user's: [#069] publishes 
 
 * [x] 085 | P2 | [BUG] Take over the files of 1.1.0 on the first `apache install`. #### Found 2026-12-28 in the review of this sprint. 1.1.0 wrote no record, and its vhost and page equal the packaged ones, so [#065] skipped them without recording a hash. From then on they counted as the operator's edits: a parking choice or another port was refused, and a new packaged page was skipped without a word. With `--config`, the printed `--reinstall` commands also went in a circle, since each named only the vhost or only the page. RESULT 2026-1228: Without a record, a file equal to the packaged one is recorded as ours. The hint repeats the names already given and includes the vhost, and says when nothing was changed. New unit tests upgrade from that state, then change the port and the page, and follow the hints to the end. The server suite repeats the upgrade. Checked with unit tests, Ruff, mypy, ShellCheck, actionlint, the release and wheel tests and the Docker server suite, all passed. | 065, 067
 
-* [ ] 086 | P2 | [BUG] Stop a launch while the parking vhost still claims the site's names. #### Found 2026-12-28 in the review of this sprint. Since [#067], a domain with its own `parking` page is a fixed name in `000-parking.conf`, which Apache loads first. After `site-hosting add`, that page hid the new site until someone ran `apache install --config` again. | 067, 085
+* [x] 086 | P2 | [BUG] Stop a launch while the parking vhost still claims the site's names. #### Found 2026-12-28 in the review of this sprint. Since [#067], a domain with its own `parking` page is a fixed name in `000-parking.conf`, which Apache loads first. After `site-hosting add`, that page hid the new site until someone ran `apache install --config` again. RESULT 2026-1228: `plan`, `add` and `apply-conf` stop with the names and the command to run first, when both the record and the enabled vhost have a name of the site. `docs/server-setup.md` describes the step. `site-apply-conf.sh`, run by hand, doesn't check it. A unit test covers `plan` and `apply-conf`, an alias and an operator's own vhost, and the server suite covers `apply-conf`. Checked with unit tests, Ruff, mypy, ShellCheck, actionlint, the release and wheel tests and the Docker server suite, all passed. | 067, 085
 
 * [ ] 087 | P2 | [BUG] Convert `ports.conf` next to an operator's vhost for `*` or port 80. #### Found 2026-12-28 in the review of this sprint. Since [#065], `apache install` left `ports.conf` alone without a word when a kept `000-parking.conf` didn't name the requested port, also with `--reinstall ports.conf`. With `<VirtualHost *>` or `*:80`, `Listen 80` stayed, so the edge could not take port 80. 1.1.0 converted the file. | 065, 086
 
