@@ -186,6 +186,7 @@ class Status(unittest.TestCase):
         paths = dict(
             APACHE=root,
             RECORD=root / "site-hosting.json",
+            PARKING_LOG=root / "parking.log",
             PARK=root / "sites-available/000-parking.conf",
             LINK=root / "sites-available/000-parking.conf",
             PAGE=root / "page/index.html",
@@ -216,6 +217,32 @@ class Status(unittest.TestCase):
         self.log = output or io.StringIO()
         with contextlib.redirect_stdout(self.log), patch.object(apache, "stock", lambda path: stock):
             return apache.manage(options)
+
+    def test_parking_requests(self):
+        self.assertEqual(self.status(), 0)
+        self.assertIn("as root", self.log.getvalue())
+        long_name = b"x" * 80 + b".test"
+        apache.PARKING_LOG.write_bytes(
+            b"[time] forgotten.test\n" * 500
+            + b"[time] other.test\n" * 300
+            + (b"[time] " + long_name + b"\n") * 699
+            + b"[time] unsafe\x1b[31m.test"
+        )
+        self.assertEqual(self.status(), 0)
+        lines = self.log.getvalue().splitlines()
+        self.assertEqual(
+            lines,
+            [
+                "Parking requests by Host (last 1000):",
+                f"  699  '{long_name.decode()}'",
+                "  300  'other.test'",
+                r"    1  'unsafe\x1b[31m.test'",
+            ],
+        )
+        with patch.object(Path, "open", autospec=True, side_effect=PermissionError):
+            with contextlib.redirect_stdout(io.StringIO()) as log:
+                apache.parking_requests()
+        self.assertIn("as root", log.getvalue())
 
     def test_operator_vhost(self):
         apache.PARK.write_text("operator vhost")

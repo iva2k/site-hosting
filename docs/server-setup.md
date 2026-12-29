@@ -43,7 +43,11 @@ Update individual sites and the edge separately when changing ports.
 #### Parking pages
 
 The packaged parking vhost serves the reserved name on every path except `/robots.txt`, which
-disallows crawling. (Without Apache's `alias` module, which Debian enables, only `/` shows it.) Its `parking.log` records the time and Host header only. To use your own HTML,
+disallows crawling. (Without Apache's `alias` module, which Debian enables, only `/` shows it.) Its `parking.log` records the time and Host header only.
+`apache status` counts the Host values in the last 1000 requests, most frequent first. Run it as root
+if the log is unreadable. This summary does not change the exit code.
+
+To use your own HTML,
 pass `--page FILE` at installation. The page answers every path, so put its styles, scripts and
 images inside the file: a separate `logo.png` or `style.css` next to it is not served. To change an existing page, add `--reinstall index.html`.
 Later runs keep that page. Use `--page` on its own, without `--config` or `--pages`. If the server has named

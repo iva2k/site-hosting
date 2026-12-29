@@ -43,6 +43,11 @@ done
 curl -fsS -H 'Host: reserved.test' http://127.0.0.1:880/robots.txt | grep -Fx 'Disallow: /'
 grep -E '^\[[^]]+\] reserved\.test$' /var/log/apache2/parking.log
 
+curl -fsS -H 'Host: counted.test' http://127.0.0.1:880/ >/dev/null
+curl -fsS -H 'Host: counted.test' http://127.0.0.1:880/ >/dev/null
+bin/site-hosting apache status >/tmp/plan
+grep -Fx "    2  'counted.test'" /tmp/plan
+
 # The test takes its names from an inventory, also on stdin, and stops without one.
 code=0
 bin/site-hosting apache test 2>/tmp/apache-test || code=$?

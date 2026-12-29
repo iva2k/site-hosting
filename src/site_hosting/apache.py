@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,6 +26,7 @@ LINK = APACHE / "sites-enabled/000-parking.conf"
 PAGE = Path("/var/www/site-hosting-parking/index.html")
 PORTS = APACHE / "ports.conf"
 STATUS = APACHE / "mods-available/status.conf"
+PARKING_LOG = Path("/var/log/apache2/parking.log")
 RECORD = APACHE / "site-hosting.json"
 # Only this pre-record release needs migration by content.
 OLD_PAGE = "<!doctype html><title>Site pending</title><p>Site pending</p>\n"
@@ -226,6 +228,30 @@ def settings(port, parking, record=None):
         STATUS: "# Keep mod_status available without a public handler.\nExtendedStatus On\n",
         PAGE.with_name("robots.txt"): "User-agent: *\nDisallow: /\n",
     }
+
+
+def parking_requests():
+    """Read only the end of the log. The Host value is untrusted, including its encoding."""
+    try:
+        with PARKING_LOG.open("rb") as log:
+            offset = log.seek(0, os.SEEK_END)
+            chunks = []
+            lines = 0
+            while offset and lines <= 1000:
+                size = min(offset, 65536)
+                offset -= size
+                log.seek(offset)
+                chunk = log.read(size)
+                chunks.append(chunk)
+                lines += chunk.count(b"\n")
+    except OSError:
+        print(f"Cannot read {PARKING_LOG}. Run apache status as root to see parking requests.")
+        return
+    requests = b"".join(reversed(chunks)).removesuffix(b"\n").split(b"\n")[-1000:]
+    counts = Counter(line.partition(b"] ")[2] for line in requests if line.startswith(b"[") and b"] " in line)
+    print(f"Parking requests by Host (last {sum(counts.values())}):")
+    for name, count in counts.most_common():
+        print(f"{count:5}  {name.decode('utf-8', 'backslashreplace')!a}")
 
 
 def check_parking(port):
@@ -511,4 +537,9 @@ def manage(options):
         options.port = record.port if record else 880
     if not 1 <= options.port <= 65535:
         raise ValueError("invalid Apache port")
-    return test(options) if options.action == "test" else install(options, record)
+    if options.action == "test":
+        return test(options)
+    result = install(options, record)
+    if options.action == "status":
+        parking_requests()
+    return result
