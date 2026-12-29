@@ -702,6 +702,35 @@ class Status(unittest.TestCase):
         self.assertEqual(self.install(config=str(config), pages=self.root), 0)
         self.assertEqual(named.read_text(), "soon")
 
+    def test_missing_recorded_page_with_kept_vhost(self):
+        config = self.root / "sites.yaml"
+        config.write_text("server: {host: server}\ndomains: [{name: special.test, parking: soon}]")
+        (self.root / "soon.html").write_text("soon")
+        self.assertEqual(self.install(config=str(config), pages=self.root), 0)
+        named = apache.PAGE.with_name("parking-soon.html")
+        named.unlink()
+        apache.PARK.write_text("operator vhost")
+        apache.PAGE.write_text("operator page")
+        before = apache.RECORD.read_bytes()
+        with patch.object(apache, "check_parking"):
+            self.assertEqual(self.status(), apache.KEPT)
+        self.assertEqual(self.install(), apache.KEPT)
+        self.assertEqual(apache.RECORD.read_bytes(), before)
+        with self.assertRaisesRegex(ValueError, "missing recorded"):
+            self.install(reinstall=["000-parking.conf"])
+        config.write_text("server: {host: server}\ndomains: [{name: special.test}]")
+        with patch.object(apache, "check_parking"):
+            self.assertEqual(self.status(config=str(config)), 1)
+        self.assertIn("Clearing recorded parking choices", self.log.getvalue())
+        self.assertEqual(apache.RECORD.read_bytes(), before)
+        self.assertEqual(self.install(config=str(config)), apache.KEPT)
+        self.assertEqual(apache.read_record().parking, {})
+        self.assertEqual(apache.PARK.read_text(), "operator vhost")
+        self.assertEqual(apache.PAGE.read_text(), "operator page")
+        self.assertFalse(named.exists())
+        self.assertEqual(self.install(reinstall=["000-parking.conf"]), 0)
+        self.assertNotIn("page=soon", apache.PARK.read_text())
+
     def test_latin1_output(self):
         page = self.root / "page.html"
         page.write_bytes("Here\u2019s caf\u00e9\r\n".encode())

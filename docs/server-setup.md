@@ -76,7 +76,10 @@ This is how the edge's server step keeps the pages. If a named copy is lost, sup
 source directory again.
 
 You can keep your own `sites-available/000-parking.conf` and document root. While that vhost is
-kept, the installer skips `index.html` and `robots.txt` unless you name them in `--reinstall`. Load the vhost first on the edge's
+kept, the installer skips `index.html` and `robots.txt` unless you name them in `--reinstall`. It does
+not require recorded pages on disk. An explicit inventory without parking fields clears the saved
+choices and leaves your vhost and files alone. Reinstalling the managed vhost requires any pages
+still named in the record. Load the vhost first on the edge's
 Apache port (check `apache2ctl -S`) so unknown names reach it. Give it a `ServerName` that no site uses, such as
 `parking.invalid`: without one, Apache gives it the server's own hostname, and it hides a site of that name. Return HTTP 200 and include
 `Header always set X-Site-Hosting-Parking "1"`. Both `check` and `apache test` use this header
