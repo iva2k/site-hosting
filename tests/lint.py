@@ -53,6 +53,9 @@ with tempfile.TemporaryDirectory() as tmp:
             for path in root.rglob("*"):
                 if path.is_file() and path.name != "AGENTS.md":
                     assert not re.search(r"(?<!\$)\{\{", path.read_text("utf8")), path
+            backlog = (root / ("web" if layout else ".") / "TASKS.md").read_text("utf8")
+            ids = re.findall(r"^\* \[ \] (\d+) \|", backlog, re.M)
+            assert sorted(ids) == [f"{n:03d}" for n in range(1, 4 if automated else 10)], ids
             for file in ("deploy", "check-site"):
                 assert "@v1" in (root / f".github/workflows/{file}.yml").read_text("utf8")
             lint(root)
