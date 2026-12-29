@@ -28,7 +28,7 @@ PORTS = APACHE / "ports.conf"
 STATUS = APACHE / "mods-available/status.conf"
 PARKING_LOG = Path("/var/log/apache2/parking.log")
 RECORD = APACHE / "site-hosting.json"
-# Only this pre-record release needs migration by content.
+# What 1.0.0 and 1.1.0 wrote. Only they left no record, so this list is complete. Never update it with a template.
 OLD_PAGE = "<!doctype html><title>Site pending</title><p>Site pending</p>\n"
 OLD_VHOST = """<VirtualHost *:{port}>
     ServerName parking.invalid
@@ -43,6 +43,28 @@ OLD_VHOST = """<VirtualHost *:{port}>
     Header always set X-Robots-Tag "noindex, nofollow"
 </VirtualHost>
 """
+OLD_VHOST_1_1 = """<VirtualHost *:{port}>
+    ServerName parking.invalid
+    DocumentRoot {root}
+    <IfModule alias_module>
+        AliasMatch "^/(?!robots[.]txt$).*" "{page}"
+    </IfModule>
+    <Directory {root}>
+        Options None
+        AllowOverride None
+        Require all granted
+    </Directory>
+    Header always set X-Site-Hosting-Parking "1"
+    Header always set Cache-Control "no-store"
+    Header always set X-Robots-Tag "noindex, nofollow"
+    CustomLog ${{APACHE_LOG_DIR}}/parking.log "%t %{{Host}}i"
+</VirtualHost>
+"""
+OLD_HASHES = {
+    "index.html": "dae33da9c1519fec9b6761daa92b2f2d582f5d0d78cf1ef5062a7a0392bbc7b5",  # 1.1.0's page
+    "status.conf": "e4dddc8215c7e2e87c2817303f8393ec98ce61e5520886c6d8cfd18bf53ed9ac",
+    "robots.txt": "331ea9090db0c9f6f597bd9840fd5b171830f6e0b3ba1cb24dfa91f0c95aedc1",
+}
 KEPT = 3  # exit code: nothing to do except files the operator changed, which stay
 
 
@@ -119,13 +141,16 @@ def digest(text):
 
 
 def owned(record, path, old):
+    """Whether we wrote this file: as recorded, or without a record exactly as 1.0.0 or 1.1.0 did."""
     if record:
         return record.hashes.get(path.name) == digest(old)
-    if path == PAGE:
-        return old == OLD_PAGE
     if path == PARK:
-        return any(old == OLD_VHOST.format(port=p, root=PAGE.parent) for p in vhost_ports(old))
-    return False
+        return any(
+            old == vhost.format(port=port, root=PAGE.parent, page=PAGE)
+            for vhost in (OLD_VHOST, OLD_VHOST_1_1)
+            for port in vhost_ports(old)
+        )
+    return path == PAGE and old == OLD_PAGE or OLD_HASHES.get(path.name) == digest(old)
 
 
 def listener(port):
@@ -327,8 +352,7 @@ def install(options, record=None):
         if old == text:
             if text is None or (path == PAGE and options.page):
                 proposed.hashes.pop(path.name, None)
-            # Without a record, a file equal to the packaged one came from 1.1.0, which wrote none.
-            elif record is None or path.name in selected or (path in pages and PAGE.name in selected):
+            elif managed or path.name in selected or (path in pages and PAGE.name in selected):
                 proposed.hashes[path.name] = digest(text)
             continue
         if (
@@ -388,6 +412,8 @@ def install(options, record=None):
         print("Enable", PARK)
     save_record = proposed != record and (record is not None or not keep_port)
     if options.action == "status":
+        if save_record and not (skipped or link or changed):
+            print(f"{RECORD} is missing or out of date. Run apache install with the same options to write it")
         if custom_vhost:
             check_parking(options.port)
         return 1 if link or changed or (save_record and not skipped) else KEPT * skipped

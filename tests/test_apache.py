@@ -423,6 +423,43 @@ class Status(unittest.TestCase):
             self.assertEqual(self.install(), 0)
         self.assertEqual(apache.PAGE.read_text(), "new release")
 
+    def test_first_install_changes_files_of_1_1_0(self):
+        config = self.root / "sites.yaml"
+        config.write_text(
+            "server: {host: server, parking: welcome}\ndomains: [{name: reserved.test, parking: soon}]"
+        )
+        for page in ("welcome", "soon"):
+            (self.root / f"{page}.html").write_text(page)
+        choice = {"config": str(config), "pages": self.root}
+        page = Path("apache/parking.html").read_bytes()
+        for options in (choice, {"port": 8880}, {**choice, "port": 8880}):
+            for edited in (False, True):
+                with self.subTest(options=options, edited=edited):
+                    apache.RECORD.unlink(missing_ok=True)
+                    vhost = apache.OLD_VHOST_1_1.format(port=880, root=apache.PAGE.parent, page=apache.PAGE)
+                    vhost += "# mine\n" * edited
+                    apache.PARK.write_bytes(vhost.encode())
+                    apache.PAGE.write_bytes(page)
+                    apache.PORTS.write_text("Listen 127.0.0.1:880\n")
+                    self.assertEqual(self.install(**options), apache.KEPT if edited else 0)
+                    if edited:
+                        self.assertEqual(apache.PARK.read_text(), vhost)
+                        self.assertEqual(apache.PAGE.read_bytes(), page)
+                        continue
+                    self.assertEqual(self.status(), 0)
+                    self.assertIn(f"<VirtualHost *:{options.get('port', 880)}>", apache.PARK.read_text())
+                    self.assertEqual("page=soon" in apache.PARK.read_text(), "config" in options)
+                    # The next release may change the vhost again.
+                    self.assertTrue(apache.owned(apache.read_record(), apache.PARK, apache.PARK.read_text()))
+
+    def test_status_names_a_missing_record(self):
+        apache.RECORD.unlink()
+        self.assertEqual(self.status(), 1)
+        self.assertIn(f"{apache.RECORD} is missing", self.log.getvalue())
+        self.assertEqual(self.install(), 0)
+        self.assertEqual(self.status(), 0)
+        self.assertNotIn("is missing", self.log.getvalue())
+
     def test_hints_replace_edited_vhost_and_page(self):
         config = self.root / "sites.yaml"
         config.write_text("server: {host: server, parking: welcome}\ndomains: [{name: reserved.test}]")
@@ -490,9 +527,16 @@ class Status(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "--port"):
                     self.status(action=action)
             self.assertEqual(apache.PORTS.read_bytes(), before)
+        ours = apache.PARK.read_bytes()
+        apache.PARK.write_bytes(ours + b"# mine\n")
         self.assertEqual(self.install(port=880), apache.KEPT)
         self.assertIn("<VirtualHost *:8880>", apache.PARK.read_text())
         self.assertEqual(apache.PORTS.read_bytes(), before)
+        # An unedited vhost follows an explicit port. Without a record, the old listener stays.
+        apache.PARK.write_bytes(ours)
+        self.assertEqual(self.install(port=880), 0)
+        self.assertIn("<VirtualHost *:880>", apache.PARK.read_text())
+        self.assertEqual(apache.PORTS.read_bytes(), before + b"\n" + apache.listener(880).encode())
 
     def test_rollback(self):
         before = {p: p.read_bytes() for p in (apache.RECORD, apache.PORTS, apache.PARK)}

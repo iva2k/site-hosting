@@ -303,6 +303,23 @@ sleep 1
 cmp apache/parking.html "$root/index.html"
 bin/site-hosting apache test --config "$parked"
 
+# The first install after 1.1.0 may already change its files: the pages, the port or both.
+for options in '--config /tmp/choices.yaml --pages /tmp/client-pages' '--port 8880' \
+  '--port 8880 --config /tmp/choices.yaml --pages /tmp/client-pages'; do
+  rm "$record"
+  PYTHONPATH=src python3 -c 'from site_hosting.apache import *; PARK.write_text(OLD_VHOST_1_1.format(port=880, root=PAGE.parent, page=PAGE))'
+  read -ra args <<<"$options"
+  bin/site-hosting apache install "${args[@]}"
+  sleep 1
+  list=$parked
+  if [[ $options == *choices* ]]; then list=/tmp/choices.yaml; fi
+  bin/site-hosting apache status
+  bin/site-hosting apache test --config "$list"
+  bin/site-hosting apache install --port 880 --config "$parked"
+  sleep 1
+done
+bin/site-hosting apache test --config "$parked"
+
 # Keeping an unconverted ports.conf keeps the default vhost.
 default=/etc/apache2/sites-enabled/000-default.conf
 cp "$ports" /tmp/ports.conf
