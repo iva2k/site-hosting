@@ -186,7 +186,7 @@ Closed 2026-12-28 by the user with [#077]: the inventory ended the guessing in `
 
 ## Todo
 
-### [Sprint13 2026-1228] [TO_REVIEW 080] Apache: one tool for the server level, with the client's own parking pages
+### [Sprint13 2026-1228] [TO_REVIEW 085] Apache: one tool for the server level, with the client's own parking pages
 
 Decided 2026-12-28 by the user: this package manages Apache's port, status page and parking page alone, so that a client needs no Apache scripts of its own. It brings a default parking page, which a client can replace for all names or for single ones. [#065] and [#066] are follow-ups from the Sprint12 review of 2026-12-28. Nothing here blocks Sprint12.
 
@@ -214,7 +214,15 @@ Two releases belong to this sprint, each a step of the user's: [#069] publishes 
 
 * [x] 080 | P4 | [BUG] Refuse an empty `--sites` in `edge deploy`. #### Found 2026-12-28 in the review of Sprint12; 1.0.0 does it too. `src/site_hosting/edge_deploy.py` tests `if args.sites:`, so `--sites ""`, for example from a client's unset variable, counts as not given. The deploy then goes on with the domains of the edge config instead of the inventory's, without a word. / Compare with `None` in all three places: the inventory is loaded, `--servers` excludes `--sites`, and a deploy with `--sites` records no server. An empty value then fails when it is loaded. / Check: a unit test that `--sites ""` stops before anything is rendered or sent, also next to `--servers`. RESULT 2026-1228: An explicit empty `--sites` exits 2 with an inventory usage error before rendering, SSH or server recording. Combining it with `--servers` stops before reading any server records. Verified both CLI entry points with `--render-only`, the unit suite, Ruff and mypy. |
 
-* [ ] 071 | P3 | [HUMAN] Release 1.2.0, with this sprint's work. #### After the sprint's pull request, which also sets the version to 1.2.0, is merged. As [#069]. / CMD: `git fetch -q origin && git grep -q '^version = "1.2.0"' origin/main -- pyproject.toml && run=$(gh workflow run ci.yml --ref main -f target=pypi) && bash .github/scripts/watch-release.sh "$run"` / CHECK: `git ls-remote --exit-code origin refs/tags/v1.2.0 && curl -sf -o /dev/null https://pypi.org/pypi/iva2k-site-hosting/1.2.0/json` | 065, 066, 067, 068, 069, 070, 080, 083, 084
+* [x] 085 | P2 | [BUG] Take over the files of 1.1.0 on the first `apache install`. #### Found 2026-12-28 in the review of this sprint. 1.1.0 wrote no record, and its vhost and page equal the packaged ones, so [#065] skipped them without recording a hash. From then on they counted as the operator's edits: a parking choice or another port was refused, and a new packaged page was skipped without a word. With `--config`, the printed `--reinstall` commands also went in a circle, since each named only the vhost or only the page. RESULT 2026-1228: Without a record, a file equal to the packaged one is recorded as ours. The hint repeats the names already given and includes the vhost, and says when nothing was changed. New unit tests upgrade from that state, then change the port and the page, and follow the hints to the end. The server suite repeats the upgrade. Checked with unit tests, Ruff, mypy, ShellCheck, actionlint, the release and wheel tests and the Docker server suite, all passed. | 065, 067
+
+* [ ] 086 | P2 | [BUG] Stop a launch while the parking vhost still claims the site's names. #### Found 2026-12-28 in the review of this sprint. Since [#067], a domain with its own `parking` page is a fixed name in `000-parking.conf`, which Apache loads first. After `site-hosting add`, that page hid the new site until someone ran `apache install --config` again. | 067, 085
+
+* [ ] 087 | P2 | [BUG] Convert `ports.conf` next to an operator's vhost for `*` or port 80. #### Found 2026-12-28 in the review of this sprint. Since [#065], `apache install` left `ports.conf` alone without a word when a kept `000-parking.conf` didn't name the requested port, also with `--reinstall ports.conf`. With `<VirtualHost *>` or `*:80`, `Listen 80` stayed, so the edge could not take port 80. 1.1.0 converted the file. | 065, 086
+
+* [ ] 088 | P3 | [DOCS] Say how to change Apache's port without a break. #### Found 2026-12-28 in the review of this sprint. `docs/server-setup.md` promised a move without a break, but since [#065] the server step removes the `Listen` it added before the edge uses the new port. Removing it later is [#089]. | 065, 087
+
+* [ ] 071 | P3 | [HUMAN] Release 1.2.0, with this sprint's work. #### After the sprint's pull request, which also sets the version to 1.2.0, is merged. As [#069]. / CMD: `git fetch -q origin && git grep -q '^version = "1.2.0"' origin/main -- pyproject.toml && run=$(gh workflow run ci.yml --ref main -f target=pypi) && bash .github/scripts/watch-release.sh "$run"` / CHECK: `git ls-remote --exit-code origin refs/tags/v1.2.0 && curl -sf -o /dev/null https://pypi.org/pypi/iva2k-site-hosting/1.2.0/json` | 065, 066, 067, 068, 069, 070, 080, 083, 084, 085, 086, 087, 088
 
 ### [Parked]
 
@@ -224,4 +232,8 @@ Two releases belong to this sprint, each a step of the user's: [#069] publishes 
 
 ### [Bugs]
 
-* [ ] 085 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 089 | P4 | [BUG] Keep the old `Listen` until the edge uses the new port. #### Found 2026-12-28 in the review of this sprint. `settings()` in `src/site_hosting/apache.py` removes the marked `Listen` of the recorded port as soon as `--port` differs, and the edge's server step runs before the edge deploy. So every site answers 502 until that deploy ends, or for good after `--server-only` or a failed deploy. The plan of the server step doesn't mention the removal. Only a `Listen` that 1.2.0 or later added is affected, and [#088] documents a way around it. / Decide who removes the old one, and when: for example a later explicit step, once the edge has the new port. Show it in the plan. / Check: on the throwaway server, both ports answer after the server step, and only the new one after the removal. | 088
+
+* [ ] 090 | P5 | [BUG] Don't require a recorded parking page that a kept vhost doesn't use. #### Found 2026-12-28 in the review of this sprint. With a recorded choice such as `parking: soon`, an operator who replaces `000-parking.conf` with their own vhost and deletes `parking-soon.html` gets `missing recorded parking page` and exit code 2 from every `apache install` without an inventory, so `edge deploy` stops too. An inventory without `parking` doesn't clear the choice, since a kept vhost keeps the recorded ones. / In `src/site_hosting/apache.py`, decide whether the vhost is kept before `parking_files()` looks for the pages, and let an explicit inventory clear the choices. / Check: a unit test for both, and that a page missing next to our own vhost still stops the install. | 085
+
+* [ ] 091 | P5 | _next_id: duplicate this line for a new task and bump this id |

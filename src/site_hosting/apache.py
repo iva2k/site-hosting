@@ -275,7 +275,8 @@ def replacing(options, *paths):
             args += ["--pages", str(options.pages)]
     if options.page and (PAGE in paths or PARK in paths):
         args += ["--page", str(options.page)]
-    args += ["--reinstall", *(path.name for path in paths)]
+    # Repeat the names given: a kept vhost and a kept page can only be replaced together.
+    args += ["--reinstall", *dict.fromkeys([*(options.reinstall or ()), *(path.name for path in paths)])]
     return "sudo site-hosting apache install " + shlex.join(args)
 
 
@@ -307,7 +308,8 @@ def install(options, record=None):
         if old == text:
             if text is None or (path == PAGE and options.page):
                 proposed.hashes.pop(path.name, None)
-            elif path.name in selected or (path in pages and PAGE.name in selected):
+            # Without a record, a file equal to the packaged one came from 1.1.0, which wrote none.
+            elif record is None or path.name in selected or (path in pages and PAGE.name in selected):
                 proposed.hashes[path.name] = digest(text)
             continue
         if (
@@ -343,9 +345,12 @@ def install(options, record=None):
             else:
                 proposed.hashes[path.name] = digest(text)
         else:
-            target = PAGE if path in pages else path
-            print(f"Keeping {path}. To replace it after a review: {replacing(options, target)}")
+            targets = [PAGE if path in pages else path]
+            if path in pages and options.config is not None and PARK in changed:
+                targets.insert(0, PARK)
+            print(f"Keeping {path}. To replace it after a review: {replacing(options, *targets)}")
             if path in pages and options.config is not None:
+                print("Nothing was changed: the parking pages and their vhost are installed together")
                 return KEPT  # Never advertise a page choice if we could not install its file.
             skipped = True
             if path == PARK:

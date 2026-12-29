@@ -171,6 +171,9 @@ grep -F 'CustomLog' "$parking"
 bin/site-hosting apache test --config "$parked"
 
 # A template change updates the recorded page. A local edit stays.
+# 1.1.0 wrote no record. Its files are the packaged ones, so the first install adopts them.
+rm "$record"
+bin/site-hosting apache install --port 880
 cp apache/parking.html /tmp/template
 echo newer >apache/parking.html
 bin/site-hosting apache install

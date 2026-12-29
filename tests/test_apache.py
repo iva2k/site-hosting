@@ -387,6 +387,35 @@ class Status(unittest.TestCase):
                 for path in (apache.PARK, apache.PAGE):
                     self.assertEqual(apache.read_record().hashes[path.name], apache.digest(path.read_text()))
 
+    def test_upgrade_without_record(self):
+        # 1.1.0 installed the same files as this release and wrote no record.
+        apache.RECORD.unlink()
+        self.assertEqual(self.install(port=880), 0)
+        for path in (apache.PARK, apache.PAGE):
+            self.assertEqual(apache.read_record().hashes[path.name], apache.digest(path.read_text()))
+        self.assertEqual(self.install(port=8880), 0)
+        template = self.root / "template.html"
+        template.write_text("new release")
+        with patch.object(apache, "resource", return_value=template):
+            self.assertEqual(self.install(), 0)
+        self.assertEqual(apache.PAGE.read_text(), "new release")
+
+    def test_hints_replace_edited_vhost_and_page(self):
+        config = self.root / "sites.yaml"
+        config.write_text("server: {host: server, parking: welcome}\ndomains: [{name: reserved.test}]")
+        (self.root / "welcome.html").write_text("welcome")
+        for first in (None, []):
+            apache.PARK.write_text("operator vhost")
+            apache.PAGE.write_text("mine")
+            reinstall = first
+            for expected in (apache.KEPT, apache.KEPT, 0)[first is not None :]:
+                self.assertEqual(self.install(config=str(config), pages=self.root, reinstall=reinstall), expected)
+                if expected:
+                    hint = next(line for line in self.log.getvalue().splitlines() if "after a review:" in line)
+                    reinstall = shlex.split(hint)[shlex.split(hint).index("--reinstall") + 1 :]
+            self.assertEqual(apache.PAGE.read_text(), "welcome")
+            self.assertIn("page=welcome", apache.PARK.read_text())
+
     def test_template_change_and_operator_page(self):
         template = self.root / "template.html"
         template.write_text("new release")
