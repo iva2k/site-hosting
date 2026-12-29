@@ -213,6 +213,20 @@ Breaking changes, such as removing an input, get `v2`. Each site switches when i
    release before **Publish** requests approval for the `pypi` environment. At that point `v1` is
    already live. Review the release and its `SHA256SUMS` before approving.
 
+From the checkout, the terminal equivalent for a production release with the recorded rehearsal is
+
+```bash
+run=$(gh workflow run ci.yml --ref main -f target=pypi) &&
+bash .github/scripts/watch-release.sh "$run"
+```
+
+While approval is pending, the watcher leaves the run URL on the last line. Open it, choose
+**Review deployments**, select **pypi** and, after review, choose **Approve and deploy**.
+The watcher continues through verification and exits successfully only when CI succeeds.
+To resume after an interruption or follow a run started in the browser, pass its URL or numeric ID to
+`bash .github/scripts/watch-release.sh`. If the CLI returned no URL, find the existing run in
+[Actions](https://github.com/iva2k/site-hosting/actions/workflows/ci.yml) before continuing.
+
 Configure each index's trusted publisher for `iva2k/site-hosting`, workflow `ci.yml` and the matching
 GitHub environment. Restrict both environments to `main` and require a reviewer for `pypi`. Only
 **Publish** can request an identity token. It verifies and uploads the tested wheel and source archive

@@ -114,4 +114,34 @@ GITHUB_SHA=$(git rev-parse HEAD)
 git push -q origin main
 OLD_V1=$candidate VERIFIED_SHA='' bash "$release"
 [[ $(remote rev-parse refs/tags/v1) == "$GITHUB_SHA" ]]
+# The watcher keeps the approval link visible until the exact dispatched run resumes.
+watcher=${release%/*}/watch-release.sh
+export url=https://github.com/iva2k/site-hosting/actions/runs/12345
+cat >bin/gh <<'SH'
+#!/usr/bin/env bash
+set -eu
+case "$1 $2" in
+  'run view')
+    [[ $3 == 12345 ]]
+    read -r state <states
+    sed -i '1d' states
+    echo "$state|$url|"
+    ;;
+  'api repos/{owner}/{repo}/actions/runs/12345/pending_deployments') echo pypi ;;
+  *) exit 1 ;;
+esac
+SH
+# Capture the last line at each poll, including two consecutive waits.
+printf '#!/bin/sh\ntail -n1 output >>last\n' >bin/sleep
+chmod +x bin/gh bin/sleep
+printf '%s\n' 'in_progress|' 'waiting|' 'waiting|' 'completed|success' >states
+bash "$watcher" "$url" >output
+grep -Fq 'Review deployments, select pypi' output
+[[ $(grep -c 'Approval needed' output) == 1 ]]
+[[ $(grep -Fxc "$url" last) == 3 ]]
+printf '%s\n' 'completed|cancelled' >states
+if bash "$watcher" 12345 >output; then exit 1; fi
+grep -Fq 'cancelled' output
+if bash "$watcher" "" 2>output; then exit 1; fi
+grep -Fq 'Do not dispatch again' output
 echo "Release checks passed"
