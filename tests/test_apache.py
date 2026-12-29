@@ -240,9 +240,17 @@ class Status(unittest.TestCase):
         output=None,
         config=None,
         pages=None,
+        remove_listen=None,
     ):
         options = argparse.Namespace(
-            port=port, page=page, reinstall=reinstall, action=action, restart=False, config=config, pages=pages
+            port=port,
+            page=page,
+            reinstall=reinstall,
+            action=action,
+            restart=False,
+            config=config,
+            pages=pages,
+            remove_listen=remove_listen,
         )
         self.log = output or io.StringIO()
         with contextlib.redirect_stdout(self.log), patch.object(apache, "stock", lambda path: stock):
@@ -460,6 +468,35 @@ class Status(unittest.TestCase):
         self.assertEqual(self.status(), 0)
         self.assertNotIn("is missing", self.log.getvalue())
 
+    def test_legacy_files_next_to_a_partial_record(self):
+        apache.RECORD.unlink()
+        apache.PARK.write_text("operator vhost")
+        robots = apache.PAGE.with_name("robots.txt")
+        self.assertEqual(self.install(), apache.KEPT)
+        for path in (apache.PARK, apache.PAGE, robots):
+            self.assertNotIn(path.name, apache.read_record().hashes)
+        template = self.root / "template.html"
+        template.write_text("new release")
+        with patch.object(apache, "resource", return_value=template):
+            self.assertEqual(self.install(reinstall=["000-parking.conf"]), 0)
+        self.assertEqual(apache.PAGE.read_text(), "new release")
+        for path in (apache.PARK, apache.PAGE, robots):
+            self.assertEqual(apache.read_record().hashes[path.name], apache.digest(path.read_text()))
+        config = self.root / "sites.yaml"
+        config.write_text("server: {host: server, parking: welcome}\ndomains: [{name: reserved.test}]")
+        (self.root / "welcome.html").write_text("welcome")
+        self.assertEqual(self.install(config=str(config), pages=self.root), 0)
+        self.assertEqual(apache.PAGE.read_text(), "welcome")
+
+    def test_legacy_texts_with_a_different_recorded_hash(self):
+        record = apache.read_record()
+        for template in (apache.OLD_VHOST, apache.OLD_VHOST_1_1):
+            text = template.format(port=8880, root=apache.PAGE.parent, page=apache.PAGE)
+            self.assertTrue(apache.owned(record, apache.PARK, text))
+            self.assertFalse(apache.owned(record, apache.PARK, text + "# edited\n"))
+        self.assertTrue(apache.owned(record, apache.PAGE, apache.OLD_PAGE))
+        self.assertFalse(apache.owned(record, apache.PAGE, apache.OLD_PAGE + "edited"))
+
     def test_hints_replace_edited_vhost_and_page(self):
         config = self.root / "sites.yaml"
         config.write_text("server: {host: server, parking: welcome}\ndomains: [{name: reserved.test}]")
@@ -493,31 +530,68 @@ class Status(unittest.TestCase):
 
     def test_port_change(self):
         apache.PORTS.write_bytes(apache.PORTS.read_bytes() + b"Listen 1234\n")
+        old = 880
         for port, files in ((8880, ["000-parking.conf"]), (8080, None)):
             self.assertEqual(self.install(port=port, reinstall=files), 0)
-            self.assertIn(f"<VirtualHost *:{port}>", apache.PARK.read_text())
+            self.assertIn(f"--remove-listen {old}", self.log.getvalue())
+            self.assertIn(f"<VirtualHost *:{port} *:{old}>", apache.PARK.read_text())
             self.assertEqual(apache.PORTS.read_text().splitlines().count("Listen 1234"), 1)
-            self.assertEqual(apache.PORTS.read_text().count("Listen 127."), 1)
+            self.assertIn(apache.listener(old), apache.PORTS.read_text())
             self.assertIn(apache.listener(port), apache.PORTS.read_text())
             for _ in range(2):
                 self.assertEqual(self.install(), 0)
                 self.assertEqual(self.status(), 0)
+                self.assertIn(f"--remove-listen {old}", self.log.getvalue())
             with patch.object(apache, "test", return_value=0) as test:
                 self.status(action="test")
                 self.assertEqual(test.call_args.args[0].port, port)
+            self.assertEqual(self.status(remove_listen=old), 1)
+            self.assertIn(f"-Listen 127.0.0.1:{old}", self.log.getvalue())
+            self.assertIn(apache.listener(old), apache.PORTS.read_text())
+            self.assertEqual(self.install(remove_listen=old), 0)
+            self.assertNotIn(apache.listener(old), apache.PORTS.read_text())
+            self.assertIn(f"<VirtualHost *:{port}>", apache.PARK.read_text())
+            self.assertEqual(self.status(), 0)
+            old = port
         apache.PARK.write_bytes(apache.PARK.read_bytes() + b"# mine\n")
         before = apache.PORTS.read_bytes()
         self.assertEqual(self.install(port=880), apache.KEPT)
         self.assertEqual(apache.PORTS.read_bytes(), before)
         self.assertEqual(apache.read_record().port, 8080)
 
+    def test_no_cleanup_hint_when_the_vhost_keeps_the_old_port(self):
+        apache.PARK.write_text("<VirtualHost *:880>\n</VirtualHost>\n")
+        before = apache.PORTS.read_bytes()
+        with patch.object(apache, "check_parking"):
+            self.assertEqual(self.status(port=8880), apache.KEPT)
+        self.assertNotIn("--remove-listen", self.log.getvalue())
+        self.assertEqual(self.install(port=8880), apache.KEPT)
+        self.assertIn(f"Keeping {apache.PORTS}", self.log.getvalue())
+        self.assertNotIn("--remove-listen", self.log.getvalue())
+        self.assertEqual(apache.PORTS.read_bytes(), before)
+        self.assertEqual(apache.read_record().port, 880)
+
     def test_unmanaged_listener_stays(self):
         apache.PORTS.write_bytes(b"Listen 127.0.0.1:880\n")
         self.assertEqual(self.install(port=8880), 0)
+        with self.assertRaisesRegex(ValueError, "no unedited"):
+            self.install(remove_listen=880)
         self.assertIn("Listen 127.0.0.1:880\n", apache.PORTS.read_text())
+
+    def test_only_remove_an_old_listener_after_the_move(self):
+        self.install(port=8880)
+        before = apache.PORTS.read_bytes()
+        for options in (dict(remove_listen=8880), dict(port=880, remove_listen=8880)):
+            with self.assertRaisesRegex(ValueError, "installed port"):
+                self.install(**options)
+        apache.RECORD.unlink()
+        with self.assertRaisesRegex(ValueError, "valid record"):
+            self.install(port=8880, remove_listen=880)
+        self.assertEqual(apache.PORTS.read_bytes(), before)
 
     def test_missing_or_damaged_record(self):
         self.install(port=8880)
+        self.install(remove_listen=880)
         before = apache.PORTS.read_bytes()
         apache.RECORD.unlink()
         for data in (None, "bad", "[]", '{"port":880,"hashes":{"index.html":false}}'):
@@ -535,7 +609,7 @@ class Status(unittest.TestCase):
         # An unedited vhost follows an explicit port. Without a record, the old listener stays.
         apache.PARK.write_bytes(ours)
         self.assertEqual(self.install(port=880), 0)
-        self.assertIn("<VirtualHost *:880>", apache.PARK.read_text())
+        self.assertIn("<VirtualHost *:880 *:8880>", apache.PARK.read_text())
         self.assertEqual(apache.PORTS.read_bytes(), before + b"\n" + apache.listener(880).encode())
 
     def test_rollback(self):
@@ -546,6 +620,7 @@ class Status(unittest.TestCase):
             self.assertRaisesRegex(OSError, "restart"),
         ):
             self.status(action="install", port=8880)
+        self.assertNotIn("--remove-listen", self.log.getvalue())
         self.assertEqual(before, {p: p.read_bytes() for p in before})
 
     def test_replace_page_only_by_name(self):
@@ -594,7 +669,7 @@ class Status(unittest.TestCase):
         self.assertEqual(self.install(port=880), 0)
         self.assertEqual(apache.RECORD.read_bytes(), before)
         self.assertEqual(self.install(port=8880), 0)
-        self.assertEqual(apache.PARK.read_text().count("<VirtualHost *:8880>"), 2)
+        self.assertEqual(apache.PARK.read_text().count("<VirtualHost *:8880 *:880>"), 2)
         self.assertEqual(named.read_text(), "coming soon")
         with self.assertRaisesRegex(ValueError, "--page"):
             self.install(page=other)
@@ -646,6 +721,52 @@ class Status(unittest.TestCase):
         apache.PARK.write_text("operator vhost")  # the record still has the name, the vhost doesn't
         apache.refuse_parked(["other.test"])
 
+    def test_parking_alias_continuations(self):
+        apache.PARK.write_text(
+            "ServerAlias first.test \\\n    \"SECOND.TEST\" \\\n    'third.test'\n# ServerAlias unrelated.test\n"
+        )
+        with self.assertRaisesRegex(ValueError, r"parking page for second\.test, third\.test"):
+            apache.refuse_parked(["second.test", "third.test"])
+        apache.refuse_parked(["unrelated.test"])
+
+    def test_unpaired_quote_does_not_block_unrelated_sites(self):
+        for directive in ("ServerName", "ServerAlias"):
+            with self.subTest(directive=directive):
+                apache.PARK.write_text(f'{directive} "parked.test\n')
+                apache.refuse_parked(["unrelated.test"])
+                with self.assertRaisesRegex(ValueError, r"parking page for parked\.test"):
+                    apache.refuse_parked(["parked.test"])
+
+    def test_kept_vhost_blocks_launch_after_clearing_parking(self):
+        config = self.root / "sites.yaml"
+        config.write_text("server: {host: server}\ndomains: [{name: special.test, parking: soon}]")
+        (self.root / "soon.html").write_text("soon")
+        self.assertEqual(self.install(config=str(config), pages=self.root), 0)
+        apache.PARK.write_text(apache.PARK.read_text() + "# local edit\n")
+        config.write_text(
+            "server: {host: server}\ndomains: [{name: special.test, site: {name: S, repo: test/site}}]"
+        )
+        inventory = load(str(config))
+        site = inventory.domains["special.test"]
+        self.assertEqual(self.install(config=str(config)), apache.KEPT)
+        self.assertEqual(apache.read_record().parking, {})
+        with (
+            patch.object(ops, "root_command", return_value=[]),
+            patch.object(ops, "terminal"),
+            patch.object(ops.subprocess, "run") as run,
+        ):
+            for launch in (lambda: ops.plan(inventory, site), lambda: ops.apply(inventory, [site.name])):
+                with self.assertRaisesRegex(ValueError, r"special\.test.*--reinstall 000-parking\.conf"):
+                    launch()
+            run.assert_not_called()
+            apache.RECORD.unlink()
+            apache.PARK.write_text("ServerAlias other.test WWW.SPECIAL.TEST\n")
+            with self.assertRaisesRegex(ValueError, "www.special.test"):
+                ops.apply(inventory, [site.name])
+            apache.PARK.write_text("ServerAlias other.test\n")
+            self.assertEqual(ops.apply(inventory, [site.name]), 0)
+            run.assert_called_once()
+
     def test_page_sources(self):
         config = self.root / "sites.yaml"
         config.write_text("server: {host: server}\ndomains: [{name: special.test, parking: soon}]")
@@ -669,6 +790,35 @@ class Status(unittest.TestCase):
             self.install()
         self.assertEqual(self.install(config=str(config), pages=self.root), 0)
         self.assertEqual(named.read_text(), "soon")
+
+    def test_missing_recorded_page_with_kept_vhost(self):
+        config = self.root / "sites.yaml"
+        config.write_text("server: {host: server}\ndomains: [{name: special.test, parking: soon}]")
+        (self.root / "soon.html").write_text("soon")
+        self.assertEqual(self.install(config=str(config), pages=self.root), 0)
+        named = apache.PAGE.with_name("parking-soon.html")
+        named.unlink()
+        apache.PARK.write_text("operator vhost")
+        apache.PAGE.write_text("operator page")
+        before = apache.RECORD.read_bytes()
+        with patch.object(apache, "check_parking"):
+            self.assertEqual(self.status(), apache.KEPT)
+        self.assertEqual(self.install(), apache.KEPT)
+        self.assertEqual(apache.RECORD.read_bytes(), before)
+        with self.assertRaisesRegex(ValueError, "missing recorded"):
+            self.install(reinstall=["000-parking.conf"])
+        config.write_text("server: {host: server}\ndomains: [{name: special.test}]")
+        with patch.object(apache, "check_parking"):
+            self.assertEqual(self.status(config=str(config)), 1)
+        self.assertIn("Clearing recorded parking choices", self.log.getvalue())
+        self.assertEqual(apache.RECORD.read_bytes(), before)
+        self.assertEqual(self.install(config=str(config)), apache.KEPT)
+        self.assertEqual(apache.read_record().parking, {})
+        self.assertEqual(apache.PARK.read_text(), "operator vhost")
+        self.assertEqual(apache.PAGE.read_text(), "operator page")
+        self.assertFalse(named.exists())
+        self.assertEqual(self.install(reinstall=["000-parking.conf"]), 0)
+        self.assertNotIn("page=soon", apache.PARK.read_text())
 
     def test_latin1_output(self):
         page = self.root / "page.html"

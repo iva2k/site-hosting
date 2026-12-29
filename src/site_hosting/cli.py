@@ -76,6 +76,12 @@ def run() -> int:
             action.add_argument("--config", default=DEFAULT, help="inventory file or - (default: %(default)s)")
             continue
         action.add_argument("--config", help="apply parking choices from an inventory file or - for stdin")
+        action.add_argument(
+            "--remove-listen",
+            type=int,
+            metavar="OLD_PORT",
+            help="remove a marked loopback listener after the edge has switched to the installed port",
+        )
         pages = action.add_mutually_exclusive_group()
         pages.add_argument("--page", type=Path, help="one self-contained HTML file without an inventory")
         pages.add_argument("--pages", type=Path, metavar="DIR", help="directory of NAME.html files for --config")

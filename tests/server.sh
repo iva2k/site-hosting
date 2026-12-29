@@ -236,14 +236,38 @@ cmp /tmp/record "$record"
 cmp /tmp/ports "$ports"
 cmp /tmp/vhost "$parking"
 
-# The original listener was unmarked. Remove it to exercise a move of our own listener.
+# Move a marked listener through the edge's server step. The edge may still need the old port.
 echo '# no listeners' >"$ports"
 bin/site-hosting apache install --port 880
-bin/site-hosting apache install --port 8880 --reinstall 000-parking.conf
+git init -q -b main /tmp/edge-server
+git -C /tmp/edge-server -c user.name=Test -c user.email=test@example.test commit -qm fixture --allow-empty
+git -C /tmp/edge-server remote add origin /tmp/edge-server
+ln -s /repo/bin /tmp/edge-server/bin
+server_step() {
+  PYTHONPATH=src python3 -c 'import sys
+from site_hosting.edge_server import build_server_script
+print(build_server_script(sys.argv[1], listen="127.0.0.1:" + sys.argv[2],
+                          directory="/tmp/edge-server", server_ref="main"))' "$@" | bash
+}
+cp "$parking" /tmp/managed-parking.conf
+echo '# local edit' >>"$parking"
+server_step inspect 8880 >/tmp/plan
+if grep -Fq -- '--remove-listen' /tmp/plan; then exit 1; fi
+cp /tmp/managed-parking.conf "$parking"
+server_step inspect 8880 >/tmp/plan
+grep -F 'keeping Listen 127.0.0.1:880' /tmp/plan | grep -F -- '--remove-listen 880'
+server_step apply 8880
 sleep 1
+for port in 880 8880; do
+  curl -fsS -H 'Host: reserved.test' "http://127.0.0.1:$port/path" | cmp apache/parking.html -
+done
+bin/site-hosting apache install --remove-listen 880
+sleep 1
+if curl -s http://127.0.0.1:880/ >/dev/null; then exit 1; fi
 bin/site-hosting apache test --config "$parked"
 if grep -q ':880$' "$ports"; then exit 1; fi
 bin/site-hosting apache install --port 880
+bin/site-hosting apache install --remove-listen 8880
 sleep 1
 bin/site-hosting apache status
 bin/site-hosting apache test --config "$parked"
@@ -266,11 +290,7 @@ cmp apache/parking.html "$root/index.html"
 echo soon >/tmp/pages/soon.html
 bin/site-hosting apache install --config - --pages /tmp/pages </tmp/choices.yaml
 mv /tmp/pages /tmp/client-pages
-git init -q /tmp/edge-server
-git -C /tmp/edge-server -c user.name=Test -c user.email=test@example.test commit -qm fixture --allow-empty
-ln -s /repo/bin /tmp/edge-server/bin
-PYTHONPATH=src python3 -c 'from site_hosting.edge_server import build_server_script
-print(build_server_script("apply", directory="/tmp/edge-server"))' | bash
+server_step apply 880
 sleep 1
 bin/site-hosting apache test --config /tmp/choices.yaml
 for host in special.test www.special.test alias.test www.alias.test reserved.test unknown.test; do
@@ -316,6 +336,7 @@ for options in '--config /tmp/choices.yaml --pages /tmp/client-pages' '--port 88
   bin/site-hosting apache status
   bin/site-hosting apache test --config "$list"
   bin/site-hosting apache install --port 880 --config "$parked"
+  if [[ $options == *8880* ]]; then bin/site-hosting apache install --remove-listen 8880; fi
   sleep 1
 done
 bin/site-hosting apache test --config "$parked"

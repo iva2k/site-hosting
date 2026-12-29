@@ -154,7 +154,10 @@ inspect_repo() {
   fi
   if [ -x "$DIR/bin/site-hosting" ]; then
     rc=0
-    "$DIR/bin/site-hosting" apache status --port "${LISTEN##*:}" >/dev/null || rc=$?
+    # Only Apache's plan knows if a kept vhost prevents the port change.
+    "$DIR/bin/site-hosting" apache status --port "${LISTEN##*:}" |
+      sed -nE 's/^Keeping (Listen 127[.]0[.]0[.]1:[0-9]+[.].*--remove-listen [0-9]+)$/warn: keeping \1/p'
+    rc=${PIPESTATUS[0]}
     case $rc in
       0) ;;
       3) echo "warn: changed Apache settings stay as they are: review them with $DIR/bin/site-hosting apache status --port ${LISTEN##*:}" ;;
