@@ -624,10 +624,14 @@ def alias(options) -> int:
         raise ValueError(f"{name} is neither a mail address nor @domain")
     if not re.fullmatch(ADDRESS, target):
         raise ValueError(f"{target} isn't a mail address")
-    current = aliases(directory).get(name, [])
+    existing = aliases(directory)
+    current = existing.get(name, [])
     if options.do == "add":
-        if name in mailboxes(directory):
+        boxes = set(mailboxes(directory))
+        if name in boxes:
             raise ValueError(f"{name} is a mailbox")
+        if target.rpartition("@")[2] not in mail_check.local_domains(boxes, existing):
+            raise ValueError(f"{target}: the hub can't forward mail outside its domains")
         if target in current:
             raise ValueError(f"{name} goes to {target} already")
         setup(directory, "alias", "add", name, target)

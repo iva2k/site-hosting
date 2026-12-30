@@ -389,6 +389,37 @@ class Check(unittest.TestCase):
         self.live = LIVE.replace("== mailboxes\nalerts@shop.test\n", "== mailboxes\n")
         self.differs("no mailbox alerts@shop.test")
 
+    def test_outside_aliases(self):
+        self.live = LIVE.replace("== aliases", "== aliases\ninfo@shop.test mail@shop.test,me@away.test")
+        self.differs("info@shop.test -> me@away.test", "shop.test")
+        self.assertEqual(self.check("shop.example")[0], 0)
+        self.live = LIVE.replace("@shop.example mail@shop.test", "@shop.example me@away.test")
+        self.differs("@shop.example -> me@away.test")
+        self.live = LIVE.replace("== aliases", "== aliases\ninfo@shop.test me@shop.example")
+        self.assertEqual(self.check()[0], 0)
+
+    def test_alias_targets(self):
+        record = mail_hub.Record("/x", "ops@elsewhere.test", {})
+        options = argparse.Namespace(do="add", alias="info@shop.test", address="me@away.test")
+        aliases = {"@shop.example": ["mail@shop.test"], "old@shop.test": ["me@away.test"]}
+        with (
+            patch.object(mail_hub, "installed", return_value=record),
+            patch.object(mail_hub, "mailboxes", return_value=["mail@shop.test"]),
+            patch.object(mail_hub, "aliases", return_value=aliases),
+            patch.object(mail_hub, "setup") as setup,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            with self.assertRaisesRegex(ValueError, "me@away.test.*outside"):
+                mail_hub.alias(options)
+            setup.assert_not_called()
+            for target in ("mail@shop.test", "me@shop.example"):
+                options.address = target
+                self.assertEqual(mail_hub.alias(options), 0)
+                setup.assert_called_with("/x", "alias", "add", options.alias, target)
+            options.do, options.alias, options.address = "delete", "old@shop.test", "me@away.test"
+            self.assertEqual(mail_hub.alias(options), 0)
+            setup.assert_called_with("/x", "alias", "del", options.alias, options.address)
+
     def test_routes(self):
         self.live = LIVE.replace("@shop.test [smtp.out.test]:587\n", "")
         self.differs("@shop.test sends through no relay, not [smtp.out.test]:587", "shop.test")

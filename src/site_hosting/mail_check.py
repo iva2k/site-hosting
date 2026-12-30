@@ -134,6 +134,11 @@ def ask_relays(inventory: Inventory, names: list[str], secrets: dict[str, str] |
     return found
 
 
+def local_domains(mailboxes: set[str], aliases: dict[str, list[str]]) -> set[str]:
+    """Domains where the hub accepts mail. An alias destination alone doesn't make a domain local."""
+    return {address.rpartition("@")[2].lower() for address in mailboxes | aliases.keys()}
+
+
 def _receiving(domain: Domain, live: Live, report: Report) -> None:
     """The domain's mail lands in a mailbox: its own, or its primary domain's when it only receives."""
     home = domain.alias_of if domain.mail == "receive-only" and domain.alias_of else domain.name
@@ -322,6 +327,16 @@ def check(
     for domain in domains:
         if names or domain.mail or any(domain.name in (answer.domains or {}) for answer in relays.values()):
             reports.append(check_domain(inventory, domain, live, relays, resolver))
+    local = local_domains(live.mailboxes, live.aliases)
+    outside = Report(["aliases outside the hub"])
+    for alias, targets in sorted(live.aliases.items()):
+        if names and alias.rpartition("@")[2] not in names:
+            continue
+        for target in targets:
+            if target.rpartition("@")[2] not in local:
+                outside.bad(f"{alias} -> {target}: the hub can't forward mail outside its domains")
+    if outside.differs:
+        reports.append(outside)
     reports += [check_relay(n, inventory.relays[n], a) for n, a in relays.items() if "api" in inventory.relays[n]]
     if not names:
         report = Report(["the hub"])

@@ -154,6 +154,8 @@ sudo site-hosting mail alias list
 - **The catch-all** takes mail to every address of a domain that nothing else takes. `mail@` becomes it when the domain
   has none. `--catch-all` gives it to another mailbox, and `--no-catch-all` leaves the domain without one.
 - A receive-only alias needs its catch-all by hand, as `@example.net` above.
+- An alias can deliver only to a domain where the hub already has a mailbox or alias. Forwarding outside the hub
+  keeps the original sender, who has no relay here. `mail check` lists existing aliases with outside targets.
 - A login sends only as its own address and its aliases, not as every address of the catch-all.
 
 **Mail apps:** IMAP `imap.example.com` port 993 with SSL/TLS. SMTP `smtp.example.com` port 465 with SSL/TLS, or 587 with
