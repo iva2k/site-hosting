@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from site_hosting import cli, mail_certs, mail_check, mail_config, mail_hub, mail_relay
+from site_hosting import cli, mail_certs, mail_check, mail_config, mail_hub, mail_relay, mail_sender
 from site_hosting.sites import parse
 
 INVENTORY = """servers:
@@ -723,6 +723,106 @@ class Smtp2go(unittest.TestCase):
         ):
             with self.subTest(body=body), self.assertRaisesRegex(mail_relay.RelayError, why):
                 self.ask(body, status)
+
+    def test_changes(self):
+        sent = []
+
+        def answer(request, timeout):
+            sent.append((request.full_url.rpartition("/v3")[2], json.loads(request.data)))
+            return io.BytesIO(b'{"data": {"domains": []}}')
+
+        with patch.object(mail_relay.urllib.request, "urlopen", answer):
+            client = mail_relay.Smtp2go("secret-key")
+            client.domains()
+            client.add("new.test")
+            client.verify("new.test")
+        wanted = [("/domain/view", {}), ("/domain/add", {"domain": "new.test", "auto_verify": False})]
+        self.assertEqual(sent, [*wanted, ("/domain/verify", {"domain": "new.test"})])
+
+
+class FakeRelay:
+    """Keeps sender domains as the relay does. verifies: what a verification finds."""
+
+    def __init__(self, *names, verifies=(True, True), lists=True):
+        self.has = {name: sender(name) for name in names}
+        self.verifies, self.lists, self.changes = verifies, lists, []
+
+    def domains(self):
+        return dict(self.has)
+
+    def add(self, name):
+        self.changes.append(("add", name))
+        if self.lists:
+            self.has[name] = sender(name, False, False)
+
+    def verify(self, name):
+        self.changes.append(("verify", name))
+        self.has[name] = sender(name, *self.verifies)
+
+
+class SenderDomain(unittest.TestCase):
+    def test_from_nothing_to_verified(self):
+        relay = FakeRelay("old.test")
+        self.assertFalse(mail_sender.run(relay, "show", "new.test", 2)["added"])
+        for _ in range(2):  # a second run changes nothing
+            report = mail_sender.run(relay, "add", "new.test", 2)
+        self.assertEqual(relay.changes, [("add", "new.test")])
+        self.assertEqual(report["verified"], {"dkim": False, "return_path": False})
+        self.assertEqual(report["sender_domains"], {"used": 2, "limit": 2})
+        self.assertEqual(
+            report["records"],
+            [
+                {"name": "s1._domainkey.new.test", "type": "CNAME", "value": "dkim.out.test"},
+                {"name": "em1.new.test", "type": "CNAME", "value": "return.out.test"},
+            ],
+        )
+        for _ in range(2):
+            report = mail_sender.run(relay, "verify", "new.test", 2)
+        self.assertEqual(relay.changes, [("add", "new.test"), ("verify", "new.test")])
+        self.assertEqual(report["verified"], {"dkim": True, "return_path": True})
+
+    def test_refused(self):
+        full = FakeRelay("old.test")
+        with self.assertRaisesRegex(ValueError, "all 1 sender domains are in use: old.test"):
+            mail_sender.run(full, "add", "new.test", 1)
+        with self.assertRaisesRegex(ValueError, "run sender add first"):
+            mail_sender.run(full, "verify", "new.test", 1)
+        self.assertEqual(full.changes, [])
+        self.assertTrue(mail_sender.run(FakeRelay("new.test"), "add", "new.test", 1)["added"])
+        self.assertTrue(mail_sender.run(FakeRelay("old.test"), "add", "new.test", None)["added"])
+        with self.assertRaisesRegex(ValueError, "doesn't list it yet"):
+            mail_sender.run(FakeRelay(lists=False), "add", "new.test", None)
+
+    def command(self, *args, relay):
+        with tempfile.TemporaryDirectory() as folder:
+            config, secrets = Path(folder, "sites.yaml"), Path(folder, "secrets.yaml")
+            config.write_text(INVENTORY, "utf-8")
+            secrets.write_text("out-api: key\n", "utf-8")
+            secrets.chmod(0o600)
+            out = io.StringIO()
+            with (
+                patch.dict(mail_relay.CLIENTS, smtp2go=lambda key: relay),
+                patch(
+                    "sys.argv", ["x", "mail", "sender", *args, "--config", str(config), "--secrets", str(secrets)]
+                ),
+                contextlib.redirect_stdout(out),
+            ):
+                code = cli.run()
+            return code, out.getvalue()
+
+    def test_command(self):
+        code, out = self.command("show", "Shop.test", relay=FakeRelay("shop.test"))
+        self.assertEqual((code, json.loads(out)["relay"]), (0, "out"))
+        relay = FakeRelay(verifies=(True, False))
+        self.assertEqual(self.command("add", "shop.test", relay=relay)[0], 1)
+        code, out = self.command("verify", "shop.test", relay=relay)
+        self.assertEqual((code, json.loads(out)["verified"]["return_path"]), (1, False))
+        for name, why in (("nowhere.test", "unknown domain"), ("shop.example", "sends no mail")):
+            with self.assertRaisesRegex(ValueError, why):
+                self.command("add", name, relay=relay)
+        with patch.object(relay, "domains", side_effect=mail_relay.RelayError("no permission")):
+            with self.assertRaisesRegex(ValueError, "out: no permission"):
+                self.command("show", "shop.test", relay=relay)
 
 
 class Warning(unittest.TestCase):

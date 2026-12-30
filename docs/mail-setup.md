@@ -74,7 +74,7 @@ relays:
 | `sender` | The relay sends only as this address, so the hub rewrites the sender. Only for `accounts` |
 | `spf` | What the relay wants in a domain's SPF record |
 | `max_domains` | How many domains the plan allows. More are refused |
-| `api`, `api_secret` | Lets `mail check` ask the relay. Only SMTP2GO (`smtp2go`) is supported |
+| `api`, `api_secret` | Lets `mail check` and `mail sender` ask the relay. Only SMTP2GO (`smtp2go`) is supported |
 
 Two relays can use different logins on the same host and port. The hub then selects the login by sender.
 An address listed in `mail.accounts` takes precedence over its domain.
@@ -85,8 +85,9 @@ Then list what to do outside:
 site-hosting needs --config sites.yaml
 ```
 
-It prints the ports to open and the records to create, as JSON. The DKIM and return-path records come from the relay when
-you add the domain there. The SPF and DMARC values are a start: tighten DMARC once its reports show only your own mail.
+It prints the ports to open and the records to create, as JSON. The DKIM and return-path records come from the relay: see
+[Add a domain at the relay](#add-a-domain-at-the-relay). The SPF and DMARC values are a start: tighten
+DMARC once its reports show only your own mail.
 
 ## 2. Write the secrets
 
@@ -161,6 +162,26 @@ sudo site-hosting mail alias list
 **Mail apps:** IMAP `imap.example.com` port 993 with SSL/TLS. SMTP `smtp.example.com` port 465 with SSL/TLS, or 587 with
 STARTTLS. The user name is the whole address. Most apps guess these names from the address. `mail.example.com` works for
 both. With `certificate` instead of `acme`, use the name in `mail.host` everywhere.
+
+## Add a domain at the relay
+
+A relay sends only for domains that it has verified. For a relay with `api`, any machine with the inventory and the API key
+can do it:
+
+```bash
+site-hosting mail sender add example.com --config sites.yaml --secrets secrets.yaml      # takes a sender domain of the plan
+site-hosting mail sender verify example.com --config sites.yaml --secrets secrets.yaml   # once its records are in DNS
+site-hosting mail sender show example.com --config sites.yaml --secrets secrets.yaml     # changes nothing
+```
+
+1. Give the domain `mail: send-receive` in the inventory.
+2. Run `add`, and create the two CNAME records that it prints. It refuses when all `max_domains` are in use.
+3. Run `verify` once public DNS has them. Wait for exit code 0 before you send from the domain.
+
+Each prints JSON: `relay`, `domain`, `added`, `verified` (`dkim`, `return_path`), `records` and `sender_domains` (`used`,
+`limit`). The exit code is 0 once the relay verified both records, 1 until then, and 2 after an error. `add` and `verify`
+are safe to repeat. SMTP2GO's third record, for tracking links and opens, isn't needed to send and isn't listed. The API
+key needs `/domain/view`, `/domain/add` and `/domain/verify`. No command removes a domain from the relay.
 
 ## Certificates
 

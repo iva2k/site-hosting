@@ -1,7 +1,7 @@
 """SMTP2GO client: the only file that talks to a relay's API (v3, https://developers.smtp2go.com).
 
-Reads only. The key goes in a header, never in a URL or a message. SMTP2GO shows errors both at the top of the answer
-and under "data", so both are read.
+It reads, and adds and verifies a sender domain. The key goes in a header, never in a URL or a message. SMTP2GO shows
+errors both at the top of the answer and under "data", so both are read.
 """
 
 import json
@@ -37,14 +37,16 @@ class Smtp2go:
     def __init__(self, key: str, timeout: int = 30):
         self._key, self._timeout = key, timeout
 
-    def _call(self, path: str) -> dict:
+    def _call(self, path: str, **values: str | bool) -> dict:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
             "User-Agent": "site-hosting",
             "X-Smtp2go-Api-Key": self._key,
         }
-        request = urllib.request.Request(API + path, data=b"{}", method="POST", headers=headers)
+        request = urllib.request.Request(
+            API + path, data=json.dumps(values).encode(), method="POST", headers=headers
+        )
         status = None
         try:
             with urllib.request.urlopen(request, timeout=self._timeout) as answer:
@@ -83,6 +85,14 @@ class Smtp2go:
         except (KeyError, TypeError, AttributeError):
             raise RelayError("/domain/view: unexpected answer") from None
         return found
+
+    def add(self, name: str) -> None:
+        """Take a sender slot. Its records can't be in DNS yet, so there is nothing to verify."""
+        self._call("/domain/add", domain=name, auto_verify=False)
+
+    def verify(self, name: str) -> None:
+        """Look for the records now, instead of at the relay's next round."""
+        self._call("/domain/verify", domain=name)
 
     def usage(self) -> Usage:
         """The messages sent in this month's cycle, and the plan's limit."""
