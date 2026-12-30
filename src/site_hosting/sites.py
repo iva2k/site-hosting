@@ -321,8 +321,8 @@ def parse_mail(data: Fields, servers: dict[str, dict]) -> tuple[Fields | None, d
         if not re.fullmatch(ADDRESS, acme["email"].lower()):
             acme.fail("email", "expected a mail address")
         port = acme.setdefault("port", 80)
-        if type(port) is not int or not 0 < port < 65536:
-            acme.fail("port", "expected a number from 1 to 65535")
+        if type(port) is not int or not 0 < port < 1024:
+            acme.fail("port", "expected a number from 1 to 1023 (a port reserved for root)")
         if not re.fullmatch(r"https://[\w.:/-]+", acme.setdefault("server", LETS_ENCRYPT), re.ASCII):
             acme.fail("server", "expected an https URL")
     accounts = mail.setdefault("accounts", [])

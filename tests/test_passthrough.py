@@ -36,11 +36,11 @@ class Passthrough(unittest.TestCase):
         self.assertNotIn("allowacmebypass", compose)
         new_compose, new_routes, summary = self.render(
             [
-                {"url": "http://127.0.0.1:8402", "labels": ["imap", "smtp"]},
+                {"url": "http://127.0.0.1:881", "labels": ["imap", "smtp"]},
                 {"url": "http://127.0.0.2", "hosts": ["calls.test"]},
             ]
         )
-        self.assertIn("certificate checks for imap.*, smtp.*  ->  http://127.0.0.1:8402", summary)
+        self.assertIn("certificate checks for imap.*, smtp.*  ->  http://127.0.0.1:881", summary)
         flag = '      - "--entrypoints.web.allowacmebypass=true"\n'
         self.assertEqual(new_compose.replace(flag, ""), compose)
         before, after = (yaml.safe_load(text)["http"] for text in (routes, new_routes))
@@ -54,13 +54,13 @@ class Passthrough(unittest.TestCase):
             },
         )
         self.assertEqual(after["routers"].pop("acme-passthrough-2")["rule"], f"(Host(`calls.test`)) && {path}")
-        for number, url in ((1, "http://127.0.0.1:8402"), (2, "http://127.0.0.2")):
+        for number, url in ((1, "http://127.0.0.1:881"), (2, "http://127.0.0.2")):
             service = after["services"].pop(f"acme-passthrough-{number}")
             self.assertEqual(service["loadBalancer"]["servers"], [{"url": url}])
         self.assertEqual(after, before)
 
     def test_refuse(self):
-        url = "http://127.0.0.1:8402"
+        url = "http://127.0.0.1:881"
         for setting, why in (
             ([], "expected a list"),
             ({"url": url}, "expected a list"),

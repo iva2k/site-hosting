@@ -76,12 +76,13 @@ acme:
 # Each entry has a url and either hosts (exact names) or labels (the first
 # label, for any domain, so a new domain needs no edge deploy). The edge can't
 # get an HTTP-01 certificate for such a name itself, so a name that is also a
-# main or in the sans below is refused.
+# main or in the sans below is refused. For a temporary listener like certbot,
+# use a port below 1024 reserved for root so another account can't answer.
 #
 # acme_passthrough:
-#   - url: http://127.0.0.1:8402
+#   - url: http://127.0.0.1:881
 #     labels: [mail, imap, smtp]
-#   - url: http://192.168.1.60:8080
+#   - url: http://192.168.1.60:881
 #     hosts: [calls.example.com]
 
 

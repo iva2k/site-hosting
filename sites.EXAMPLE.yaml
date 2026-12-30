@@ -36,6 +36,6 @@ domains:
 #   host: mail.example.com  # the MX of every domain with mail
 #   relay: relay1
 #   warn_to: you@example.org
-#   acme: {email: you@example.org}  # certificates from Let's Encrypt; with port: 8402 when an edge has port 80
+#   acme: {email: you@example.org}  # behind an edge, add port: 881 (reserved for root)
 # relays:
 #   relay1: {host: smtp.example.org, port: 587, user: hub, secret: relay1-password}  # a name, never the password

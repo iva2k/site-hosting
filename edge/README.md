@@ -320,14 +320,15 @@ certificate check on:
 
 ```yaml
 acme_passthrough:
-  - url: http://127.0.0.1:8402
+  - url: http://127.0.0.1:881
     labels: [mail, imap, smtp]
 ```
 
 - Requests to `http://imap.<any domain>/.well-known/acme-challenge/` go to that `url`. Everything else on port 80 is
   redirected to HTTPS as before. Use `hosts` instead of `labels` for exact names.
-- On the server behind the `url`: `certbot certonly --standalone --http-01-port 8402 -d imap.example.com`. certbot
-  listens only while it asks for a certificate. Until then the edge answers 502 for these paths.
+- On the server behind the `url`: `certbot certonly --standalone --http-01-port 881 -d imap.example.com`. certbot
+  listens only while it asks for a certificate. Use a free port below 1024 that the server reserves for root.
+  Otherwise another local account could listen between runs and obtain certificates for these names.
 - Traefik gets the certificates of its own names over HTTP-01 as before, so it can't pass their check on: a name in
   both places is refused. A name with a DNS-01 certificate can be passed on.
 - The names must resolve to the edge.

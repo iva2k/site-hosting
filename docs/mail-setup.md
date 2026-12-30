@@ -33,7 +33,7 @@ mail:
   host: mail.example.com
   relay: relay1
   warn_to: you@example.org
-  acme: { email: you@example.org, port: 8402 }
+  acme: { email: you@example.org, port: 881 }
   accounts:
     - { address: alerts@example.com, relay: relay2 }
 
@@ -168,11 +168,13 @@ The hub gets them itself with certbot, in a container that runs only for that mo
 
 1. Create the address records that `site-hosting needs` lists.
 2. **When the mail server has port 80 to itself,** leave out `port`, and open port 80.
-   **When an edge has port 80,** set a free `port`, and let the edge pass the check on:
+   **When an edge has port 80,** set `mail.acme.port` to a free port below 1024 that the server reserves
+   for root. Otherwise another local account could answer while certbot is idle and obtain certificates for your
+   names. Forward the checks to the same port on the mail server:
 
    ```yaml
    acme_passthrough:
-     - url: http://127.0.0.1:8402 # or the mail server's address on a private network
+     - url: http://127.0.0.1:881 # or the mail server's address on a private network
        labels: [mail, imap, smtp]
    ```
 

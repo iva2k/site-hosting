@@ -35,7 +35,7 @@ api: smtp2go, api_secret: out-api}
   single: {host: smtp.single.test, port: 2525, user: me@single.test, secret: single-pw, sender: me@single.test}
 """
 STORE = "certificate: {volume: acme, file: le.json, domain: shop.test}"
-ACME = INVENTORY.replace(STORE, "acme: {email: me@elsewhere.test, port: 8402}")
+ACME = INVENTORY.replace(STORE, "acme: {email: me@elsewhere.test, port: 881}")
 SECRETS = {"out-pw": "Sesame:1", "single-pw": "Sesame2"}
 LIVE = """== mailboxes
 alerts@shop.test
@@ -416,12 +416,18 @@ class Certificates(unittest.TestCase):
             record.save()
             self.assertEqual(mail_hub.read_record(), record)
 
+    def test_privileged_port(self):
+        self.assertEqual(parse(ACME.replace("881", "1023")).mail["acme"]["port"], 1023)
+        for port in ("1024", "8402", "true", "'881'"):
+            with self.subTest(port=port), self.assertRaisesRegex(ValueError, "line 13: port: .*reserved for root"):
+                parse(ACME.replace("881", port))
+
     def test_needs(self):
         found = cli.needs(parse(ACME))
         self.assertEqual(found["servers"]["post"]["ports"][-1]["from"], "edge")
         addresses = [r["name"] for r in found["dns"] if r["part"] == "mail" and r["type"] == "A"]
         self.assertEqual(addresses, ["mail.shop.test", "imap.shop.test", "smtp.shop.test"])
-        found = cli.needs(parse(ACME.replace(", port: 8402", "")))
+        found = cli.needs(parse(ACME.replace(", port: 881", "")))
         port = {"port": 80, "protocol": "tcp", "from": "any", "part": "mail"}
         self.assertEqual(found["servers"]["post"]["ports"][-1], port)
 
@@ -430,10 +436,16 @@ class Certificates(unittest.TestCase):
 
     def obtain(self, old, renew=False):
         """What certbot is asked to do."""
-        acme = {"email": "me@elsewhere.test", "port": 8402, "server": "https://ca"}
+        acme = {"email": "me@elsewhere.test", "port": 881, "server": "https://ca"}
         with patch.object(mail_certs, "read", return_value=old), patch.object(mail_certs, "certbot") as run:
             mail_certs.obtain(Path("/x"), acme, "a", ["a", "b"], renew)
         return run.call_args.args if run.called else None
+
+    def test_old_port_in_record(self):
+        with patch.object(mail_certs, "certbot") as run:
+            reason = mail_certs.obtain(Path("/x"), {"port": 8402}, "a", ["a"], True)
+        run.assert_not_called()
+        self.assertIn("mail install", reason)
 
     def test_obtain(self):
         self.assertIsNone(self.obtain(self.certificate("ab")))

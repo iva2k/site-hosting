@@ -76,7 +76,7 @@ mail:
   host: mail.example.com # the MX of every domain
   relay: relay1 # a domain can name another one
   warn_to: you@example.org # gets a mail when messages are stuck or a certificate runs out
-  acme: { email: you@example.org, port: 8402 } # the hub's own certificates; the edge passes the check on to the port
+  acme: { email: you@example.org, port: 881 } # the edge forwards checks to a port reserved for root
   accounts:
     - { address: alerts@example.com, relay: relay1 } # logins that aren't a domain's mailboxes, such as a server's alerts
 

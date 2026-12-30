@@ -84,6 +84,9 @@ def certbot(folder: Path, *args: str) -> str:
 
 def obtain(folder: Path, acme: dict, name: str, names: list[str], renew: bool) -> str:
     """Get or renew one certificate when it needs that. A failure leaves the old one in place. Returns the reason."""
+    # The timer can still have an older install's port, without going through inventory validation.
+    if not 0 < acme["port"] < 1024:
+        return "set mail.acme.port to a port from 1 to 1023, update the edge and run mail install"
     old = read(folder, name)
     same_server = not old or old.server == acme["server"]
     if old and old.names == set(names) and same_server and not renew and not old.due:
