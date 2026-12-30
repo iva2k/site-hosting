@@ -183,6 +183,23 @@ class Files(unittest.TestCase):
             },
         )
 
+    def test_shared_relay(self):
+        raw = INVENTORY.replace("name: other.test}", "name: other.test, mail: send-receive, relay: second}")
+        raw += "  second: {host: smtp.out.test, port: 587, user: other, secret: other-pw}\n"
+        for host in ("smtp.single.test, port: 2525", "smtp.out.test, port: 587"):
+            with self.subTest(host=host):
+                inv = parse(raw.replace("smtp.single.test, port: 2525", host))
+                text = mail_config.relay_files(inv, {**SECRETS, "other-pw": "third"})[mail_config.SASL]
+                self.assertEqual(
+                    mail_config.effective(text),
+                    [
+                        "alerts@shop.test me@single.test:Sesame2",
+                        "@other.test other:third",
+                        "@shop.test hub:Sesame:1",
+                    ],
+                )
+                self.assertEqual(mail_config.redact(text), mail_config.relay_files(inv, None)[mail_config.SASL])
+
     def test_redact(self):
         name = "postfix-sasl-password.cf"
         text = mail_config.relay_files(self.inventory, SECRETS)[name]

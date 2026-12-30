@@ -76,6 +76,9 @@ relays:
 | `max_domains` | How many domains the plan allows. More are refused |
 | `api`, `api_secret` | Lets `mail check` ask the relay. Only SMTP2GO (`smtp2go`) is supported |
 
+Two relays can use different logins on the same host and port. The hub then selects the login by sender.
+An address listed in `mail.accounts` takes precedence over its domain.
+
 Then list what to do outside:
 
 ```bash

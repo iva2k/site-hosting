@@ -61,11 +61,16 @@ def relay_files(inventory: Inventory, secrets: dict[str, str] | None) -> dict[st
     wanted = routes(inventory)
     relaymap = [HEADER, "# <sender> <relay>\n"]
     relaymap += [f"{sender} {nexthop(inventory.relays[name])}\n" for sender, name in wanted.items()]
-    sasl = [HEADER, "# <relay> <user>:<password>\n"]
-    for name in sorted(set(wanted.values())):
+    # Keep existing files when each relay has its own endpoint. If two share it, key *all* logins by
+    # sender. Otherwise an @domain login would take precedence over an account's separate endpoint.
+    used = sorted(set(wanted.values()))
+    by_host = {nexthop(inventory.relays[name]): name for name in used}
+    shared = len(by_host) < len(used)
+    sasl = [HEADER, "# <sender> <user>:<password>\n" if shared else "# <relay> <user>:<password>\n"]
+    for key, name in (wanted if shared else by_host).items():
         relay = inventory.relays[name]
         password = HIDDEN if secrets is None else secrets[relay["secret"]]
-        sasl.append(f"{nexthop(relay)} {relay['user']}:{password}\n")
+        sasl.append(f"{key} {relay['user']}:{password}\n")
     generic = [
         HEADER,
         "# <account> <the only sender its relay takes>: Postfix rewrites the envelope and the headers\n",
