@@ -312,6 +312,46 @@ def certificates_to_do(directory: Path, acme: dict, wanted: dict[str, list[str]]
     return todo
 
 
+def proposed_record(
+    inventory: Inventory, files: dict[Path, File], kept: list[Path], record: Record | None
+) -> Record:
+    """The record install will save, including the old digests of files kept for review."""
+    mail = mail_config.hub(inventory)
+    certs = mail_config.certificates(inventory)
+    acme = dict(mail["acme"]) if "acme" in mail else None
+    proposed = Record(mail["directory"], mail["warn_to"], mail_config.routes(inventory), certs=certs, acme=acme)
+    for path, file in files.items():
+        old = record.files.get(str(path)) if record else None
+        if path not in kept:
+            proposed.files[str(path)] = digest(file.shown(file.text))
+        elif old:
+            proposed.files[str(path)] = old
+    return proposed
+
+
+def show_record_changes(record: Record | None, proposed: Record) -> None:
+    if not record:
+        print(f"Create {RECORD}")
+        return
+    old = asdict(record)
+    for key, value in asdict(proposed).items():
+        if value == old[key]:
+            continue
+        if key == "directory":
+            print(f"{RECORD}: directory: {record.directory} -> {value}. Move the hub before installing.")
+        elif isinstance(value, dict) or isinstance(old[key], dict):
+            before, after = old[key] or {}, value or {}
+            for name in sorted(before.keys() | after.keys()):
+                if before.get(name) != after.get(name):
+                    field = f"{key}.{name}"
+                    if key == "files":
+                        print(f"{RECORD}: update recorded digest for {name}")
+                    else:
+                        print(f"{RECORD}: {field}: {before.get(name, '-')} -> {after.get(name, '-')}")
+        else:
+            print(f"{RECORD}: {key}: {old[key]} -> {value}")
+
+
 def install(options) -> int:
     if os.geteuid():  # type: ignore[attr-defined]
         raise ValueError("run this with sudo")
@@ -332,8 +372,8 @@ def install(options) -> int:
         print(f"Taking over the hub in {directory}: its mail, mailboxes, aliases and passwords stay as they are")
     write, kept = plan(files, record, options)
     make_directories(directory)
-    folder, certs = directory / "certs", mail_config.certificates(inventory)
-    acme = dict(mail["acme"]) if "acme" in mail else None
+    proposed = proposed_record(inventory, files, kept, record)
+    folder, certs, acme = directory / "certs", proposed.certs, proposed.acme
     new_certs, failed = mail_certs.obtain_all(folder, acme, certs, renew=False) if acme else (False, {})
     if acme and not mail_certs.read(folder, mail["host"]):
         raise ValueError(f"the hub needs a certificate for {mail['host']} first. Nothing else was changed")
@@ -343,13 +383,6 @@ def install(options) -> int:
         mail_certs.write_lists(
             config, folder, {}
         )  # the programs don't start with a list of files that aren't there
-    proposed = Record(mail["directory"], mail["warn_to"], mail_config.routes(inventory), certs=certs, acme=acme)
-    for path, file in files.items():
-        old = record.files.get(str(path)) if record else None
-        if path not in kept:
-            proposed.files[str(path)] = digest(file.shown(file.text))
-        elif old:
-            proposed.files[str(path)] = old
     if proposed != record:
         proposed.save()
     if subprocess.run(["docker", "image", "inspect", image()], capture_output=True).returncode:
@@ -395,8 +428,11 @@ def status(options) -> int:
         secrets = mail_config.read_secrets(options.secrets, mail_config.secret_names(inventory))
     record = read_record()
     try:
-        write, kept = plan(wanted_files(inventory, secrets, record, options), record, options)
-        acme, wanted = mail.get("acme"), mail_config.certificates(inventory)
+        files = wanted_files(inventory, secrets, record, options)
+        write, kept = plan(files, record, options)
+        proposed = proposed_record(inventory, files, kept, record)
+        show_record_changes(record, proposed)
+        acme, wanted = proposed.acme, proposed.certs
         todo = certificates_to_do(Path(mail["directory"]), acme, wanted) if acme else False
     except PermissionError:
         raise ValueError("run this with sudo: only root can read the hub's files") from None
@@ -415,7 +451,7 @@ def status(options) -> int:
     imap, smtp = ("imap.DOMAIN", "smtp.DOMAIN") if acme else (mail["host"], mail["host"])
     print(f"Mail apps: IMAP {imap} port 993 (SSL/TLS), SMTP {smtp} port 465 (SSL/TLS) or 587 (STARTTLS)")
     print("           The user name is the whole address.")
-    if write or todo or not record or not running():
+    if write or todo or proposed != record or not running():
         return 1
     return KEPT if kept else 0
 

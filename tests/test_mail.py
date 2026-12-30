@@ -257,6 +257,50 @@ class Files(unittest.TestCase):
         self.options.secrets = None
         self.assertEqual(self.plan("[r]:1 u:first\n", "[r]:1 u:(hidden)\n", secret=True), (False, False, ""))
 
+    def test_status_record(self):
+        inv = parse(ACME)
+        record = mail_hub.proposed_record(inv, {}, [], None)
+        options = argparse.Namespace(config="x", secrets=None, reinstall=None)
+
+        def status():
+            with (
+                patch.object(mail_hub, "load", return_value=inv),
+                patch.object(mail_hub, "read_record", return_value=record),
+                patch.object(mail_hub, "wanted_files", return_value={}),
+                patch.object(mail_hub, "certificates_to_do", return_value=False),
+                patch.object(mail_hub, "state", return_value="running"),
+                patch.object(mail_hub, "read_lists", return_value=mail_check.read_live(LIVE)),
+                patch.object(mail_hub, "docker", return_value="empty"),
+                patch.object(mail_hub.subprocess, "run", return_value=argparse.Namespace(stdout="active")),
+                patch.object(mail_hub.Record, "save") as save,
+                contextlib.redirect_stdout(io.StringIO()) as out,
+            ):
+                code = mail_hub.status(options)
+            save.assert_not_called()
+            return code, out.getvalue()
+
+        self.assertEqual(status()[0], 0)
+        for field, old in (
+            ("directory", "/old/mail"),
+            ("warn_to", "old@elsewhere.test"),
+            ("acme.port", 80),
+            ("acme.email", "old@elsewhere.test"),
+            ("acme.server", "https://ca"),
+            ("routes", {}),
+            ("certs", {}),
+            ("files", {"old.cf": "digest"}),
+        ):
+            change = (
+                patch.dict(record.acme, {field[5:]: old})
+                if field.startswith("acme.")
+                else patch.object(record, field, old)
+            )
+            with self.subTest(field=field), change:
+                code, output = status()
+                self.assertEqual(code, 1, output)
+                self.assertIn("old.cf" if field == "files" else field, output)
+        self.assertEqual(status()[0], 0)
+
     def test_secrets(self):
         self.path.write_text("a: one\nb: ''\nc: 12\nd: 'two words'\nother: [\n", "utf-8")
         if os.name == "posix":
