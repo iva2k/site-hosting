@@ -189,6 +189,7 @@ class Shown:
 
     problems: list[str]
     left: float = 0
+    stale: bool = False  # a different certificate is available on disk
 
 
 def read_shown(text: str, wanted: dict[str, list[str]], own: bool) -> dict[str, Shown]:
@@ -210,6 +211,8 @@ def read_shown(text: str, wanted: dict[str, list[str]], own: bool) -> dict[str, 
                 fingerprint, start, end = row[3:6]
                 left = (moment(end) - datetime.now(timezone.utc)).total_seconds() / 86400
                 shown.left = min(shown.left, left)
+                if own and name in files and files[name] != fingerprint:
+                    shown.stale = True
                 if row[0] == "no":
                     shown.problems.append(f"port {row[2]} shows a certificate without this name")
                 elif own and files.get(name) != fingerprint:

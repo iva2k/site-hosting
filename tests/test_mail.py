@@ -528,6 +528,57 @@ class Certificates(unittest.TestCase):
         with self.assertRaises(ValueError):
             mail_certs.read_shown("", {}, True)
 
+    def test_stale(self):
+        for has in ("yes", "no"):
+            row = f"{has}|imap.shop.test|993|F2|{when(-10)}|{when(80)}"
+            self.assertTrue(self.shown(row).stale)
+            self.assertFalse(self.shown(row, own=False).stale)
+            self.assertFalse(self.shown(row.replace("F2", "F1")).stale)
+
+    def renew(self, first, after, changed=False, error=None):
+        record = mail_hub.Record(
+            "/x", "ops@elsewhere.test", {"@shop.test": "one"}, certs=self.WANTED, acme={"port": 80}
+        )
+        probes = 0
+
+        def probe(*args):
+            nonlocal probes
+            probes += 1
+            return {"imap.shop.test": first if probes == 1 else after}
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(mail_hub, "STATE", Path(tmp)),
+            patch.object(mail_hub, "installed", return_value=record),
+            patch.object(os, "geteuid", return_value=0, create=True),
+            patch.object(mail_certs, "obtain_all", return_value=(changed, {})),
+            patch.object(mail_certs, "write_lists", return_value=False),
+            patch.object(mail_certs, "delete_others"),
+            patch.object(mail_hub, "running", return_value=True),
+            patch.object(mail_hub, "wait_healthy"),
+            patch.object(mail_hub.time, "sleep"),
+            patch.object(mail_hub, "shown_certificates", probe),
+            patch.object(mail_hub, "reload_certificates", side_effect=error) as reload,
+            patch.object(mail_hub, "warn") as warn,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            code = mail_hub.certs(argparse.Namespace(warn=True))
+        return code, probes, reload.call_count, warn.call_args.args[-1] if warn.called else ""
+
+    def test_recover_reload(self):
+        good = mail_certs.Shown([], 80)
+        stale = mail_certs.Shown(["old certificate"], 30, stale=True)
+        self.assertEqual(self.renew(good, good), (0, 1, 0, ""))
+        self.assertEqual(self.renew(good, good, changed=True), (0, 1, 1, ""))
+        self.assertEqual(self.renew(stale, good), (0, 2, 1, ""))
+        for changed in (True, False):
+            code, _, count, message = self.renew(stale, stale, changed)
+            self.assertEqual((code, count), (1, 1))
+            self.assertIn("old certificate", message)
+            code, _, count, message = self.renew(stale, good, changed, ValueError("postfix failed"))
+            self.assertEqual((code, count), (1, 1))
+            self.assertIn("reload failed: postfix failed", message)
+
     def test_warning(self):
         record = mail_hub.Record("/x", "ops@elsewhere.test", {"alerts@a.test": "one"})
         sender, text = mail_hub.certificate_warning(record, ["imap.a.test: x\r\nBcc: z"])

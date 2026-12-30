@@ -710,30 +710,48 @@ def certificate_warning(record: Record, problems: list[str]) -> tuple[str, str]:
     return senders[0] if senders else "", "\n".join(text)
 
 
+def probe_certificates(record: Record, *, before_reload: bool) -> dict[str, mail_certs.Shown]:
+    """Allow time for a reload or a slow start, but return a stale certificate for repair right away."""
+    for attempt in range(20):
+        if attempt:
+            time.sleep(3)
+        shown = shown_certificates(record.certs, bool(record.acme))
+        if before_reload and any(each.stale for each in shown.values()):
+            break
+        problems = [problem for each in shown.values() for problem in each.problems]
+        if not problems or (attempt >= 4 and not any("no certificate" in text for text in problems)):
+            break
+    return shown
+
+
 def certs(options) -> int:
     """Get, renew and delete certificates as the last install wanted them, then look at what the hub shows."""
     record = installed()
     if os.geteuid():  # type: ignore[attr-defined]
         raise ValueError("run this with sudo")
     problems, directory = [], Path(record.directory)
+    changed = False
     if record.acme:
         folder = directory / "certs"
         changed, failed = mail_certs.obtain_all(folder, record.acme, record.certs, renew=True)
         problems = [f"{name} wasn't renewed: {reason}" for name, reason in failed.items()]
         changed |= mail_certs.write_lists(directory / "config", folder, record.certs)
-        if changed and running():
-            reload_certificates()
-        mail_certs.delete_others(folder, record.certs)
     if not running():
         raise ValueError(f"the hub isn't running: {state()}")
     wait_healthy()
-    for attempt in range(20):
-        shown = shown_certificates(record.certs, bool(record.acme))
-        problems_now = [problem for each in shown.values() for problem in each.problems]
-        # A reload takes a moment. After a start of the server Dovecot can take longer than that.
-        if not problems_now or (attempt >= 4 and not any("no certificate" in text for text in problems_now)):
-            break
-        time.sleep(3)
+    # A previous run may have written the new certificate but stopped before the reload.
+    shown = {} if changed else probe_certificates(record, before_reload=True)
+    reload_failed = False
+    if changed or any(each.stale for each in shown.values()):
+        try:
+            reload_certificates()
+        except (ValueError, OSError) as error:
+            reload_failed = True
+            problems.append(f"certificate reload failed: {error}")
+            print(problems[-1])
+        shown = probe_certificates(record, before_reload=False)
+    if record.acme and not reload_failed:
+        mail_certs.delete_others(folder, record.certs)
     for name, each in shown.items():
         print(f"{name}: " + ("; ".join(each.problems) or f"{each.left:.0f} days left"))
         problems += [f"{name}: {problem}" for problem in each.problems]
