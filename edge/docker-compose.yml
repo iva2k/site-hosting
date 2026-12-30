@@ -50,6 +50,12 @@ services:
       - "--entrypoints.web.http.redirections.entrypoint.scheme=https"
       - "--entrypoints.websecure.address=:443"
 
+      # Drop request headers with a character other than letters, digits and dashes in the name. Many
+      # backends read X_Auth_User as X-Auth-User, so a client could fake a header that a middleware
+      # sets. "reject" would answer 400 to the whole request.
+      - "--entrypoints.web.http.aliasheadersstrategy=delete"
+      - "--entrypoints.websecure.http.aliasheadersstrategy=delete"
+
       # File provider for dynamic routes (no Docker provider - targets are
       # remote LAN hosts, not containers on this machine).
       - "--providers.file.directory=/etc/traefik/dynamic"
