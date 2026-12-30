@@ -31,6 +31,8 @@ Internet
 
 Each LAN target listens on plain HTTP at `:8080`. Traefik terminates TLS at the edge and forwards plain HTTP over the LAN.
 
+The edge drops every request header whose name has a character other than letters, digits and dashes, such as `X_Auth_User`: many backends read it as `X-Auth-User`, so a client could fake a header that a middleware sets ([Traefik's explanation](https://doc.traefik.io/traefik/security/header-aliases/)). A backend that needs such a header must take it under a name with dashes.
+
 ## Prerequisites
 
 * **Router**: forward `80/tcp` and `443/tcp` to the LAN edge host. Both are required: `:443` for traffic, `:80` for the ACME HTTP-01 challenge.
