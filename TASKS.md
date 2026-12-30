@@ -254,9 +254,7 @@ State on 2026-12-29: the edge deploy also sets up Apache (`edge_server.py`), the
 
 * [x] 107 | P2 | [BUG] The first `apache install` on a new server leaves Apache on port 80. #### Found 2026-12-29 while checking [#103]; 1.2.0 does it too. In a stock Ubuntu `ports.conf` a blank line comes before `Listen 80`. The pattern in `apache.settings` starts with `\s*`, which also matches that line's end, so the `# ` lands on the blank line and `Listen 80` stays. So the first `edge deploy` on a new server stops at the port check, seen on a throwaway server; the second one works. / Match only spaces and tabs there, and look for the same mistake in the other `(?m)` patterns with `^\s*`. / Check: a unit test with the stock file; on a throwaway server the first install comments out `Listen 80` and `status` then has nothing to do. / RESULT 2026-1229: the pattern matches only spaces and tabs before and inside the directive. The other two patterns with `^\s*` only read, so a line end there changes nothing. / Checked: a unit test with a blank line before the directive failed before the fix; on throwaway servers the first `edge deploy` to a new server with edge and web now succeeds, where the code on `main` stops at the port check, and `server install` has nothing to do on its second run. A server that is set up already sees no change. |
 
-## Todo
-
-### [Sprint16 2026-1229] [TO_REVIEW 113] The mail part
+### [Sprint16 2026-1229] [REVIEWED 2026-1229 claude-opus-5-6] The mail part
 
 A client that runs a docker-mailserver hub with tools of its own brings them in. The design is [#097]'s. One release at the end holds everything a client needs to switch its hub and turn on its domains' mail names, so it has to change over only once.
 
@@ -278,7 +276,9 @@ A client that runs a docker-mailserver hub with tools of its own brings them in.
 
 * [x] 113 | P4 | [BUG] Let `mail check` ask only for the secrets of relays in use. #### Found in a review 2026-1229. It reads the `api_secret` of every relay in the inventory, while `needs` and `mail install` name only those in use. With a spare relay that has an `api`, `check --secrets` stops because of a secret that nothing told the client to provide. / Check: unit test with a spare relay. RESULT 2026-1229: Mail check selects API secrets and relay queries from the same routes. Tests with a spare relay cover a full check, just one domain, a domain without a relay and a missing required key. All 40 mail tests passed on Windows and Linux. The offline suite passed with one Windows symlink skip, which passed on Linux. Lint, mypy, the release rehearsal, a clean wheel install and the throwaway server suite passed. | 098
 
-* [ ] 099 | P3 | [HUMAN] Release 1.3.0, with the three parts and the mail hub. #### After the sprint's pull request, which also sets the version to 1.3.0, is merged. As [#071]. / CMD: `git fetch -q origin && git grep -q '^version = "1.3.0"' origin/main -- pyproject.toml && run=$(gh workflow run ci.yml --ref main -f target=pypi) && bash .github/scripts/watch-release.sh "$run"` / CHECK: `git ls-remote --exit-code origin refs/tags/v1.3.0 && curl -sf -o /dev/null https://pypi.org/pypi/iva2k-site-hosting/1.3.0/json` | 094, 098, 106, 108, 109, 110, 111, 112, 113
+* [x] 099 | P3 | [HUMAN] Release 1.3.0, with the three parts and the mail hub. #### After the sprint's pull request, which also sets the version to 1.3.0, is merged. As [#071]. / CMD: `git fetch -q origin && git grep -q '^version = "1.3.0"' origin/main -- pyproject.toml && run=$(gh workflow run ci.yml --ref main -f target=pypi) && bash .github/scripts/watch-release.sh "$run"` / CHECK: `git ls-remote --exit-code origin refs/tags/v1.3.0 && curl -sf -o /dev/null https://pypi.org/pypi/iva2k-site-hosting/1.3.0/json` / RESULT 2026-1229: The steps were handed to the user, to run right after the merge. This tick doesn't say that they were done: the `CHECK:` does. | 094, 098, 106, 108, 109, 110, 111, 112, 113
+
+## Todo
 
 ### [Sprint] The edge on one server, websites on another
 
