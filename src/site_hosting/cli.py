@@ -9,7 +9,18 @@ import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from . import agents, apache, edge_needs, login, mail_config, mail_hub, operations, version_label, web_server
+from . import (
+    agents,
+    apache,
+    edge_needs,
+    login,
+    mail_config,
+    mail_hub,
+    mail_sender,
+    operations,
+    version_label,
+    web_server,
+)
 from .checks import check
 from .edge_deploy import main as deploy_edge
 from .remote import remote
@@ -187,6 +198,20 @@ def run() -> int:
         action = others.add_parser(name)
         action.add_argument("alias", help="an address, or @domain for all its other addresses")
         action.add_argument("address", help="where the mail goes")
+    senders = actions.add_parser(
+        "sender", help="A domain at its relay, as JSON (exit 1 until the relay sends for it)"
+    ).add_subparsers(dest="do", required=True)
+    for name, help_text in (
+        ("show", "show its DNS records and whether the relay verified them"),
+        ("add", "add it to the relay, which takes one of the plan's sender domains"),
+        ("verify", "let the relay look for the records now"),
+    ):
+        action = senders.add_parser(name, help=help_text)
+        action.add_argument("domain")
+        action.add_argument(
+            "--config", default=DEFAULT, help="inventory file or - for stdin (default: %(default)s)"
+        )
+        action.add_argument("--secrets", metavar="FILE", required=True, help="private file with name: value lines")
     actions.add_parser("watch", help="Warn by mail about stuck mail (the timer runs this)")
     renew = actions.add_parser("certs", help="Get and renew the hub's certificates (the timer runs this)")
     renew.add_argument("--warn", action="store_true", help="mail a warning when something is wrong")
@@ -215,6 +240,8 @@ def run() -> int:
         return login.manage(options)
     if options.command == "apache":
         return apache.manage(options)
+    if options.command == "mail" and options.action == "sender":
+        return mail_sender.manage(options)
     if options.command == "mail":
         return mail_hub.manage(options)
     if options.command == "agents":
