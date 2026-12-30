@@ -1,0 +1,81 @@
+# The mail hub: one docker-mailserver container. "site-hosting mail install" fills in the capital names between double
+# underscores and writes the result to the hub's directory, so that Docker Compose needs nothing else to run it there.
+#
+# The image is pinned to a release: upgrading is a change here, after reading its release notes.
+
+name: mail
+
+services:
+  mailserver:
+    image: ghcr.io/docker-mailserver/docker-mailserver:17.0.0
+    container_name: mailserver
+    # The server's own ports: Postfix, rspamd and fail2ban see each client's real address. 25, 465 and 587 (Postfix),
+    # 143 and 993 (Dovecot) must be free. Every other port the container listens on is on 127.0.0.1.
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 1m
+    cap_add:
+      - NET_ADMIN # fail2ban's bans (nftables, in the server's own network namespace)
+    labels:
+      # The container reads the files of config/ below only when it is created. A new digest creates it again.
+      site-hosting.config: "__DIGEST__"
+    environment:
+      OVERRIDE_HOSTNAME: "__HOST__"
+      NETWORK_INTERFACE: "__INTERFACE__" # docker-mailserver's default is eth0
+      PERMIT_DOCKER: none # mynetworks empty: every sender logs in, programs on this server too
+      SPOOF_PROTECTION: 1 # a login sends only as its own address and its aliases
+      ENABLE_RSPAMD: 1 # spam filter; also checks SPF, DKIM and DMARC of incoming mail
+      # rspamd without valkey: what needs it (Bayes learning, greylisting, history) is off, and valkey would listen
+      # on the server's 127.0.0.1:6379 without a password, for every local account.
+      ENABLE_RSPAMD_VALKEY: 0
+      ENABLE_OPENDKIM: 0 # the relays sign outgoing mail
+      ENABLE_OPENDMARC: 0
+      ENABLE_POLICYD_SPF: 0
+      ENABLE_AMAVIS: 0
+      ENABLE_CLAMAV: 0
+      ENABLE_SPAMASSASSIN: 0
+      ENABLE_FAIL2BAN: 1
+      ENABLE_IMAP: 1
+      ENABLE_POP3: 0
+      ENABLE_MANAGESIEVE: 0
+      ENABLE_UPDATE_CHECK: 0 # the image is pinned
+      #[edge]
+      # The certificate for a name comes out of the mounted Traefik store. Traefik rewrites that file in place when it
+      # renews, and the container then reloads Postfix and Dovecot itself.
+      #[end]
+      SSL_TYPE: letsencrypt
+      SSL_DOMAIN: "__CERTIFICATE_DOMAIN__"
+    volumes:
+      - __DIRECTORY__/config/:/tmp/docker-mailserver/
+      - __DIRECTORY__/mail-data/:/var/mail/
+      - __DIRECTORY__/mail-state/:/var/mail-state/
+      - __DIRECTORY__/mail-logs/:/var/log/mail/
+      - /etc/localtime:/etc/localtime:ro
+      #[acme]
+      # "site-hosting mail certs" keeps the certificates there. certbot's account key stays outside.
+      - __DIRECTORY__/certs/live/:/etc/letsencrypt/live/:ro
+      - __DIRECTORY__/certs/archive/:/etc/letsencrypt/archive/:ro
+      #[end]
+      #[edge]
+      # One file of the edge's ACME volume, read-only. Only this file: the container writes the certificate it
+      # extracts to /etc/letsencrypt/live/.
+      - type: volume
+        source: edge-letsencrypt
+        target: /etc/letsencrypt/acme.json
+        read_only: true
+        volume:
+          subpath: __CERTIFICATE_FILE__
+      #[end]
+    healthcheck:
+      test: "ss --listening --tcp | grep -P 'LISTEN.+:smtp' || exit 1"
+      timeout: 3s
+      retries: 0
+      start_period: 2m # every 5 s while it starts, then every 30 s
+      start_interval: 5s
+      #[edge]
+
+volumes:
+  edge-letsencrypt:
+    external: true
+    name: __CERTIFICATE_VOLUME__
+      #[end]

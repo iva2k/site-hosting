@@ -91,6 +91,7 @@ from .edge_render import (
     load_config,
     normalize_apache_domains_config,
     normalize_url,
+    parse_passthrough,
     render_compose,
 )
 from .edge_upload import build_unified_deploy_script
@@ -592,6 +593,7 @@ def _deploy(
     # --reuse we reconstruct the resolver set from the on-disk config
     # alone (the interview is skipped, so per-domain overrides come
     # straight from config.apache.domains[].tls_mode/dns_provider).
+    passthrough = bool(parse_passthrough(config))
     if args.reuse:
         reuse_tls_mode = (
             str(config_get(config, "acme.tls_mode") or config_get(config, "tls_mode") or "http-01").strip().lower()
@@ -608,11 +610,13 @@ def _deploy(
         compose_text = render_compose(
             (HERE / "docker-compose.yml").read_text(encoding="utf-8"),
             resolvers=reuse_resolvers,
+            passthrough=passthrough,
         )
     else:
         compose_text = render_compose(
             (HERE / "docker-compose.yml").read_text(encoding="utf-8"),
             resolvers=all_resolvers,
+            passthrough=passthrough,
         )
 
     files: list[tuple[str, bytes]] = [

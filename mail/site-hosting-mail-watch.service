@@ -1,0 +1,13 @@
+# Warns by mail while a message waits in the mail hub's queue for over an hour.
+# Written by "site-hosting mail install", which also enables the timer.
+[Unit]
+Description=Check the mail hub's queue for stuck mail
+
+[Service]
+Type=oneshot
+ExecStart=__COMMAND__ mail watch
+StateDirectory=site-hosting-mail
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only

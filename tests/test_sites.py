@@ -86,7 +86,7 @@ class Sites(unittest.TestCase):
         for old, new, why in (
             ("servers:", "server: {host: x.test}\nservers:", "line 2: servers: use either"),
             ("  web1:", "  Web1:", "line 3: Web1: malformed"),
-            ("[web]", "[mail]", "line 3: parts"),
+            ("[web]", "[database]", "line 3: parts"),
             ("[web]", "[]", "line 3: parts"),
             ("[web]", "[web, web]", "line 3: parts"),
             ("[web]", "web", "line 3: parts"),

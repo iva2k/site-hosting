@@ -28,13 +28,13 @@ def show_diff(path: Path, old: str | None, new: str | None) -> None:
     print(diff.encode(encoding, "backslashreplace").decode(encoding))
 
 
-def write_whole(path: Path, data: bytes) -> None:
-    """Write a file that everyone may read. Readers see the old content or all of the new."""
+def write_whole(path: Path, data: bytes, mode: int = 0o644) -> None:
+    """Write a file, by default one that everyone may read. Readers see the old content or all of the new."""
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
         tmp = Path(out.name)
     try:
         tmp.write_bytes(data)
-        tmp.chmod(0o644)
+        tmp.chmod(mode)
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)

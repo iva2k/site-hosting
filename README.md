@@ -1,6 +1,6 @@
 # site-hosting
 
-Shared hosting for static sites that Apache serves from one server behind Traefik. Sites are published from GitHub Actions with rsync over SSH; Traefik terminates TLS and routes each domain to Apache. Each site repo keeps its own content and vhost conf. This repo holds the workflows they call, the server scripts they share, and the edge stack in front of them. Nothing server-specific lives here: the server's own edge config and secrets stay with whoever runs it.
+Shared hosting for domains: static sites and mail. The sites are static files that Apache serves from one server behind Traefik. Sites are published from GitHub Actions with rsync over SSH; Traefik terminates TLS and routes each domain to Apache. Each site repo keeps its own content and vhost conf. This repo holds the workflows they call, the server scripts they share, and the edge stack in front of them. Nothing server-specific lives here: the server's own edge config and secrets stay with whoever runs it.
 
 ## Install
 
@@ -29,7 +29,7 @@ The list belongs to whoever runs `site-hosting`: write it by hand, or generate i
 each command that needs it. A command never guesses names, so `site-hosting apache test` stops without a list.
 `server.host` is the SSH host GitHub reaches. `ssh` selects a workstation alias.
 With several servers, write `servers` instead of `server`: a name for each, with the same fields and its `parts`, `edge`
-(Traefik) and `web` (Apache). Where several servers have a part, a domain says which it uses with `web: NAME` or
+(Traefik), `web` (Apache) and `mail`. Where several servers have a part, a domain says which it uses with `web: NAME` or
 `edge: NAME`. An alias has its primary domain's servers. [docs/architecture.md](docs/architecture.md#the-inventory)
 shows an example. A command that runs on one of several web servers takes `--as NAME`; `--server` passes it on.
 `site-hosting server install NAME` sets up one server for its parts, and `site-hosting needs` lists the ports and DNS
@@ -60,6 +60,8 @@ Review the proposed Host block. Compare SSH's fingerprint against the server con
 Use `site-hosting server status example` for a read-only batch login test. Unlock passphrase-protected
 keys in your SSH agent before using batch commands.
 
+For mail, see [Mail setup](docs/mail-setup.md): one hub for all domains, its mailboxes, and what DNS and the relays need.
+
 ## What's here
 
 | Path | What it is |
@@ -72,7 +74,9 @@ keys in your SSH agent before using batch commands.
 | [`examples/starter/`](examples/starter/README.md) | `new-site.py` and its template: a new site repo with its page, vhost conf, deploy and live check workflows, AGENTS.md and a backlog of the launch steps |
 | [`examples/AGENTS.md`](examples/AGENTS.md) | Instructions for coding agents in site repos: the shared part above its "This server" marker, which each site repo keeps unchanged and completes with its own server section |
 | [`docs/server-setup.md`](docs/server-setup.md) | Server prerequisites, adding a site or a second tree, key rotation, what a deploy key can do, troubleshooting |
+| [`docs/mail-setup.md`](docs/mail-setup.md) | The mail hub: inventory, install, takeover of a running hub, mailboxes, checks |
 | [`docs/architecture.md`](docs/architecture.md) | The parts (edge, web, mail) and their shared core, the inventory with several servers, and what is planned |
+| [`mail/`](docs/mail-setup.md) | The mail hub: its docker-mailserver container, fixed settings and timer |
 | [`edge/`](edge/README.md) | The edge: Traefik with Let's Encrypt (HTTP-01 and DNS-01), routes to Apache and LAN hosts, and `deploy.py`, which sets up the server over SSH (key login, packages, Apache's port, `/opt/site-hosting`) and then renders and pushes the edge from an instance config (`--config`, `--env-file`) |
 
 ## How it fits together

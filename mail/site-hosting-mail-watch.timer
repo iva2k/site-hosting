@@ -1,0 +1,9 @@
+# Written by "site-hosting mail install".
+[Unit]
+Description=Check the mail hub's queue for stuck mail, every 30 minutes
+
+[Timer]
+OnCalendar=*:10/30
+
+[Install]
+WantedBy=timers.target

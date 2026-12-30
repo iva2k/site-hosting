@@ -1,0 +1,8 @@
+# Written by "site-hosting mail install". The container copies it to /etc/fail2ban/jail.d/user-jail.local.
+# With host networking fail2ban's bans are in the server's own nftables. docker-mailserver's banaction,
+# nftables-allports, would cut a banned address off from every port of the server, SSH and websites included: ban the
+# jail's mail ports only. Never ban private networks: a device at home with a mistyped password would lose its mail for
+# a week.
+[DEFAULT]
+banaction = nftables[type=multiport]
+ignoreip = 127.0.0.1/8 ::1 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16

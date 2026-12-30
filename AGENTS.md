@@ -1,6 +1,6 @@
 # Working in this repo
 
-Shared hosting for domains: static sites and, later, their mail. The repo holds the reusable deploy workflow, the server
+Shared hosting for domains: static sites and their mail. The repo holds the reusable deploy workflow, the server
 scripts (`scripts/`), the edge (`edge/`, Traefik and its deploy) and the templates site repos copy (`examples/`). The
 README says how the pieces fit, and [docs/architecture.md](docs/architecture.md) how the code is divided.
 

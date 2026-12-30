@@ -16,7 +16,10 @@ from .edge_render import (
     mask_env_lines,
     normalize_apache_domains_config,
     normalize_url,
+    parse_passthrough,
+    refuse_own_names,
     render_env,
+    render_passthrough,
     render_routes,
     resolve_url_host,
     resolver_name,
@@ -206,6 +209,16 @@ def interview(args: argparse.Namespace, config: dict):
         default_tls_mode=tls_mode,
         default_dns_provider=dns_provider,
     )
+    passthrough = parse_passthrough(config)
+    if passthrough:
+        own = [dev1_host, prod1_host] if tls_mode == "http-01" else []
+        for entry in apache_domains_struct:
+            if effective_tls_for_entry(entry, tls_mode, dns_provider)[0] == "http-01":
+                own += [entry["main"], *entry["sans"]]
+        refuse_own_names(passthrough, own)
+        for item in passthrough:
+            item["url"] = resolve_url_host(item["url"])
+        routes_text = render_passthrough(routes_text, passthrough)
 
     if not args.diff_only:
         print("\nRendered .env (values hidden):")
@@ -231,6 +244,9 @@ def interview(args: argparse.Namespace, config: dict):
         print(f"  apache-default  unmatched hosts  ->  rewrite Host: {apache_default_domain}  ->  {apache_url}")
     else:
         print("  apache-default  unmatched hosts  ->  Traefik 404 (no fallback)")
+    for item in passthrough:
+        names = ", ".join(item.get("hosts") or [f"{label}.*" for label in item["labels"]])
+        print(f"  certificate checks for {names}  ->  {item['url']}")
     print(f"\n  Cert resolvers in docker-compose.yml: {', '.join(all_resolvers.keys())}")
     if any(tm == "dns-01-wildcard" for tm, _ in all_resolvers.values()):
         print("  (DNS-01 resolvers need each provider's env vars in .env on the remote)")

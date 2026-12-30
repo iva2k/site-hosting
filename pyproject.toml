@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "iva2k-site-hosting"
-version = "1.2.0"
+version = "1.3.0"
 description = "Deploy and operate static sites behind Traefik and Apache"
 dynamic = ["readme"]
 license = "MIT"
@@ -42,7 +42,7 @@ only-include = [
     "README.md", "hatch_build.py", "src/site_hosting", "sites.EXAMPLE.yaml",
     "apache", "scripts", "examples", "edge/deploy.py", "edge/docker-compose.yml",
     "edge/dynamic/routes.yml", "edge/apache", "edge/README.md",
-    "edge/config.EXAMPLE.yaml", "edge/.env.example",
+    "edge/config.EXAMPLE.yaml", "edge/.env.example", "mail",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -54,6 +54,7 @@ packages = ["src/site_hosting"]
 "apache" = "site_hosting/data/apache"
 "scripts" = "site_hosting/data/scripts"
 "examples" = "site_hosting/data/examples"
+"mail" = "site_hosting/data/mail"
 "edge/deploy.py" = "site_hosting/data/edge/deploy.py"
 "edge/docker-compose.yml" = "site_hosting/data/edge/docker-compose.yml"
 "edge/dynamic/routes.yml" = "site_hosting/data/edge/dynamic/routes.yml"

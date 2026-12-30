@@ -6,9 +6,12 @@ import re
 import socket
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
+
+from .sites import DOMAIN
 
 APACHE_URL_DEFAULT = "http://127.0.0.1:880"
 
@@ -576,13 +579,18 @@ def build_acme_challenge_block(resolvers: dict[str, tuple[str, str | None]]) -> 
     return "\n".join(parts)
 
 
-def render_compose(template: str, resolvers: dict[str, tuple[str, str | None]]) -> str:
+def render_compose(template: str, resolvers: dict[str, tuple[str, str | None]], passthrough: bool = False) -> str:
     """Render docker-compose.yml with one or more ACME resolver blocks.
 
     Replaces the ``# __ACME_CHALLENGE__`` marker (at 6-space indent under
     ``command:``) with the combined resolver flags. The rest of the
-    file is passed through unchanged.
+    file is passed through unchanged. ``passthrough`` lets routers handle
+    HTTP-01 checks on :80, and keeps the redirect to HTTPS away from them.
     """
+    if passthrough:
+        redirect = '      - "--entrypoints.web.http.redirections.entrypoint.scheme=https"\n'
+        assert template.count(redirect) == 1
+        template = template.replace(redirect, redirect + '      - "--entrypoints.web.allowacmebypass=true"\n')
     block = build_acme_challenge_block(resolvers)
     return template.replace("      # __ACME_CHALLENGE__", block)
 
@@ -740,6 +748,88 @@ def render_routes(
         .replace("  # __APACHE_FALLBACK_MIDDLEWARE__", fb_mw)
     )
     return rendered, all_resolvers
+
+
+def parse_passthrough(config: dict) -> list[dict]:
+    """acme_passthrough: other services that get certificates for their own names over HTTP-01."""
+    raw = config.get("acme_passthrough")
+    if raw is None:
+        return []
+
+    def fail(why: str):
+        raise SystemExit(f"acme_passthrough: {why}")
+
+    if not isinstance(raw, list) or not raw:
+        fail("expected a list of entries, each with a url and either hosts or labels")
+    entries = []
+    for entry in raw:
+        if not isinstance(entry, dict) or set(entry) not in ({"url", "hosts"}, {"url", "labels"}):
+            fail(f"expected a url and either hosts or labels: {entry!r}")
+        kind = "hosts" if "hosts" in entry else "labels"
+        pattern = DOMAIN if kind == "hosts" else r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+        names = entry[kind]
+        if (
+            not isinstance(names, list)
+            or not names
+            or not all(isinstance(name, str) and re.fullmatch(pattern, name) for name in names)
+        ):
+            fail(f"{kind}: expected a list of {'host names' if kind == 'hosts' else 'first labels, such as imap'}")
+        url = urlparse(str(entry["url"]))
+        try:
+            port = url.port
+        except ValueError:
+            port = 0
+        if (
+            url.scheme != "http"
+            or not re.fullmatch(r"[A-Za-z0-9.-]+", url.hostname or "")
+            or port == 0
+            or url.path.strip("/")
+            or url.username
+            or url.query
+            or url.fragment
+        ):
+            fail(f"url: expected http://HOST or http://HOST:PORT, not {entry['url']!r}")
+        entries.append({"url": f"http://{url.hostname}" + (f":{port}" if port else ""), kind: names})
+    return entries
+
+
+def refuse_own_names(entries: list[dict], own: Iterable[str]) -> None:
+    """The edge answers the HTTP-01 check of its own certificates, so nobody else can get it."""
+    for name in own:
+        for entry in entries:
+            if name in entry.get("hosts", ()) or name.partition(".")[0] in entry.get("labels", ()):
+                raise SystemExit(
+                    f"acme_passthrough: the edge gets a certificate for {name} itself over HTTP-01, so it can't pass "
+                    "the check on. Remove the name from one of the two"
+                )
+
+
+def render_passthrough(routes: str, entries: list[dict]) -> str:
+    """Add a router and a service per entry, for the path of the HTTP-01 check alone."""
+    routers, services = "", ""
+    for number, entry in enumerate(entries, 1):
+        if "hosts" in entry:
+            match = " || ".join(f"Host(`{host}`)" for host in entry["hosts"])
+        else:
+            match = f"HostRegexp(`^({'|'.join(entry['labels'])})\\..+$`)"
+        routers += f"""    acme-passthrough-{number}:
+      rule: '({match}) && PathPrefix(`/.well-known/acme-challenge/`)'
+      entryPoints:
+        - web
+      service: acme-passthrough-{number}
+
+"""
+        services += f"""    acme-passthrough-{number}:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: "{entry["url"]}"
+
+"""
+    for section, added in (("  routers:\n", routers), ("  services:\n", services)):
+        assert routes.count("\n" + section) == 1
+        routes = routes.replace("\n" + section, "\n" + section + added)
+    return routes
 
 
 def apache_listen(config: dict) -> str:

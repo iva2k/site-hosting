@@ -312,6 +312,28 @@ Traefik  ?  /letsencrypt/acme.json knows about example.com cert?
 
 Each subdomain triggers its own ACME challenge on first hit and gets its own cert. With wildcard DNS (`*.example.com → public IP`) this happens transparently for any subdomain you visit.
 
+### Certificates that another service gets itself
+
+A mail server needs certificates for names without a website, such as `imap.example.com`, and it needs the key files
+itself. So let it get them with a tool of its own, such as certbot, and let the edge, which holds port 80, pass the
+certificate check on:
+
+```yaml
+acme_passthrough:
+  - url: http://127.0.0.1:881
+    labels: [mail, imap, smtp]
+```
+
+- Requests to `http://imap.<any domain>/.well-known/acme-challenge/` go to that `url`. Everything else on port 80 is
+  redirected to HTTPS as before. Use `hosts` instead of `labels` for exact names.
+- On the server behind the `url`: `certbot certonly --standalone --http-01-port 881 -d imap.example.com`. certbot
+  listens only while it asks for a certificate. Use a free port below 1024 that the server reserves for root.
+  Otherwise another local account could listen between runs and obtain certificates for these names.
+- Traefik gets the certificates of its own names over HTTP-01 as before, so it can't pass their check on: a name in
+  both places is refused. A name with a DNS-01 certificate can be passed on.
+- The names must resolve to the edge.
+- The first deploy with this setting creates the Traefik container again: it adds an entrypoint option (`allowACMEByPass`).
+
 ### How DNS-01 wildcard works
 
 ```text

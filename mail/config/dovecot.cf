@@ -1,0 +1,3 @@
+# Written by "site-hosting mail install". The container adds it to Dovecot's configuration when it starts.
+# The certificate for each name that a mail app asks for. "site-hosting mail certs" writes the list and reloads.
+!include_try /tmp/docker-mailserver/dovecot-sni.cf

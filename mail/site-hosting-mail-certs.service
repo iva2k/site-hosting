@@ -1,0 +1,16 @@
+# Renews the mail hub's certificates, and warns by mail when one can't be renewed or runs out.
+# Written by "site-hosting mail install", which also enables the timer.
+[Unit]
+Description=Renew the mail hub's certificates
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=__COMMAND__ mail certs --warn
+StateDirectory=site-hosting-mail
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=__DIRECTORY__/config
+ProtectHome=read-only
