@@ -310,19 +310,23 @@ def check_relay(name: str, relay: dict, answer: Relay) -> Report:
     return report
 
 
+def relay_names(inventory: Inventory, names: list[str]) -> list[str]:
+    """The full check includes account routes. A domain check asks just those domains' relays."""
+    if not names:
+        return sorted(set(mail_config.routes(inventory).values()))
+    for name in names:
+        if name not in inventory.domains:
+            raise ValueError(f"unknown domain: {name}")
+    return sorted({relay for name in names if (relay := inventory.domains[name].relay)})
+
+
 def check(
     inventory: Inventory, live: Live, names: list[str], secrets: dict[str, str] | None, resolver: str = RESOLVER
 ) -> list[Report]:
     """Reports for the named domains, or for all, and for their relays."""
     mail = mail_config.hub(inventory)
-    for name in names:
-        if name not in inventory.domains:
-            raise ValueError(f"unknown domain: {name}")
+    relays = ask_relays(inventory, relay_names(inventory, names), secrets)
     domains = [inventory.domains[name] for name in names or sorted(inventory.domains)]
-    used = {domain.relay for domain in domains if domain.relay}
-    if not names:
-        used |= {account["relay"] for account in mail["accounts"]}
-    relays = ask_relays(inventory, sorted(used), secrets)
     reports = []
     for domain in domains:
         if names or domain.mail or any(domain.name in (answer.domains or {}) for answer in relays.values()):

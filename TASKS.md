@@ -256,7 +256,7 @@ State on 2026-12-29: the edge deploy also sets up Apache (`edge_server.py`), the
 
 ## Todo
 
-### [Sprint16 2026-1229] [TO_REVIEW 112] The mail part
+### [Sprint16 2026-1229] [TO_REVIEW 113] The mail part
 
 A client that runs a docker-mailserver hub with tools of its own brings them in. The design is [#097]'s. One release at the end holds everything a client needs to switch its hub and turn on its domains' mail names, so it has to change over only once.
 
@@ -276,7 +276,7 @@ A client that runs a docker-mailserver hub with tools of its own brings them in.
 
 * [x] 112 | P3 | [BUG] Mail alias: don't accept a target outside the hub that mail can't reach. #### Found in a review 2026-1229. `mail alias add info@example.com me@elsewhere.example` succeeds, but mail from outside keeps its sender, which has no relay. Postfix then tries the target's own mail server, not a relay (seen on a throwaway hub). Most networks block that, and `smtp_tls_policy_maps = static:secure` refuses most of the others. The mail waits for 5 days and goes back. / Build: refuse a target whose domain the hub has no mail for, and let `mail check` name such aliases that exist. Forwarding to the outside would be a feature of its own (it needs a rewritten sender). / Check: unit tests. RESULT 2026-1229: Alias add requires a destination domain with a mailbox or alias at the hub. Check reports each existing outside target, including catch-alls and mixed lists, and delete still removes it. Tests cover local, alias-only and outside domains, selected-domain checks and deletion. Mail tests, Ruff and mypy passed. | 098
 
-* [ ] 113 | P4 | [BUG] Let `mail check` ask only for the secrets of relays in use. #### Found in a review 2026-1229. It reads the `api_secret` of every relay in the inventory, while `needs` and `mail install` name only those in use. With a spare relay that has an `api`, `check --secrets` stops because of a secret that nothing told the client to provide. / Check: unit test with a spare relay. | 098
+* [x] 113 | P4 | [BUG] Let `mail check` ask only for the secrets of relays in use. #### Found in a review 2026-1229. It reads the `api_secret` of every relay in the inventory, while `needs` and `mail install` name only those in use. With a spare relay that has an `api`, `check --secrets` stops because of a secret that nothing told the client to provide. / Check: unit test with a spare relay. RESULT 2026-1229: Mail check selects API secrets and relay queries from the same routes. Tests with a spare relay cover a full check, just one domain, a domain without a relay and a missing required key. All 40 mail tests passed on Windows and Linux. The offline suite passed with one Windows symlink skip, which passed on Linux. Lint, mypy, the release rehearsal, a clean wheel install and the throwaway server suite passed. | 098
 
 * [ ] 099 | P3 | [HUMAN] Release 1.3.0, with the three parts and the mail hub. #### After the sprint's pull request, which also sets the version to 1.3.0, is merged. As [#071]. / CMD: `git fetch -q origin && git grep -q '^version = "1.3.0"' origin/main -- pyproject.toml && run=$(gh workflow run ci.yml --ref main -f target=pypi) && bash .github/scripts/watch-release.sh "$run"` / CHECK: `git ls-remote --exit-code origin refs/tags/v1.3.0 && curl -sf -o /dev/null https://pypi.org/pypi/iva2k-site-hosting/1.3.0/json` | 094, 098, 106, 108, 109, 110, 111, 112, 113
 

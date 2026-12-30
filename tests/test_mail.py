@@ -470,6 +470,38 @@ class Check(unittest.TestCase):
         self.usage = mail_relay.Usage(1000, 1000, "2027-01-15")
         self.differs("1000 of 1000 messages used")
 
+    def test_check_reads_only_used_api_secrets(self):
+        raw = INVENTORY.replace(
+            "sender: me@single.test", "sender: me@single.test, api: smtp2go, api_secret: single-api"
+        )
+        raw += "  spare: {host: spare.test, port: 587, user: s, secret: pw, api: smtp2go, api_secret: spare-api}\n"
+        options = argparse.Namespace(config="x", resolver="x", secrets="keys")
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(mail_hub, "load", return_value=parse(raw)),
+            patch.object(mail_hub, "read_lists", return_value=mail_check.read_live(LIVE)),
+            patch.object(mail_hub, "shown_certificates", return_value=self.certificates),
+            patch.object(mail_check, "check", return_value=[mail_check.Report()]) as check,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            path = Path(tmp) / "keys"
+            options.secrets = str(path)
+            for domains, keys in (
+                ([], ["out-api", "single-api"]),
+                (["shop.test"], ["out-api"]),
+                (["shop.example"], []),
+            ):
+                with self.subTest(domains=domains):
+                    options.domains = domains
+                    path.write_text("".join(f"{key}: value\n" for key in keys), "utf-8")
+                    path.chmod(0o600)
+                    self.assertEqual(mail_hub.check(options), 0)
+                    self.assertEqual(check.call_args.args[3], dict.fromkeys(keys, "value"))
+            options.domains = ["shop.test"]
+            path.write_text("spare-api: unused", "utf-8")
+            with self.assertRaisesRegex(ValueError, "out-api is missing"):
+                mail_hub.check(options)
+
     def test_relay_not_asked(self):
         code, out = self.check(secrets=False)
         self.assertEqual(code, 2)

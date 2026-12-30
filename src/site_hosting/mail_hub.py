@@ -807,8 +807,9 @@ def check(options) -> int:
     mail = mail_config.hub(inventory)
     secrets = None
     if options.secrets is not None:
-        names = [r["api_secret"] for r in inventory.relays.values() if "api_secret" in r]
-        secrets = mail_config.read_secrets(options.secrets, names)
+        used = (inventory.relays[name] for name in mail_check.relay_names(inventory, options.domains))
+        names = [relay["api_secret"] for relay in used if "api_secret" in relay]
+        secrets = mail_config.read_secrets(options.secrets, names) if names else {}
     live = read_lists()
     live.certificates = shown_certificates(mail_config.certificates(inventory), "acme" in mail)
     reports = mail_check.check(inventory, live, options.domains, secrets, options.resolver)
