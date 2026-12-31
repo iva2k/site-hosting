@@ -408,9 +408,13 @@ def target(args: argparse.Namespace) -> tuple[list[str], str]:
         records = load_servers(args.servers) if args.servers else load_servers()
         if not args.ssh_target and len(records) == 1:
             args.ssh_target = records[0]["target"]
-        record = next((item for item in records if item["target"] == args.ssh_target), {})
+        match = next((item for item in records if item["target"] == args.ssh_target), None)
+        if args.servers and args.ssh_target and not match:
+            raise ValueError(f"{args.ssh_target} isn't in the caller's server records")
+        record = match or {}
     if not args.ssh_target:
-        raise ValueError(f"name a server, or pass --sites: {SERVERS_FILE.name} doesn't hold exactly one")
+        source = "the caller's server records don't" if args.servers else f"{SERVERS_FILE.name} doesn't"
+        raise ValueError(f"name a server, or pass --sites: {source} hold exactly one")
     if args.ssh_target.startswith("-"):
         raise ValueError("invalid SSH target")
     options = ssh_args(args.identity or record.get("identity"), args.port or record.get("port"))

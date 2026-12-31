@@ -429,7 +429,7 @@ site-hosting edge certs prune user@edge-host   # shows the unused ones, asks, th
 
 - The first shows each store's certificates with their names, dates and days left, and the routers that use them. It
   never shows a key. Without a server it takes the only one deployed from here; `--sites`, `--servers`, `--remote-dir`, `-i`
-  and `-p` are as for `edge deploy`. It needs key login, and on the server `python3`, `openssl` and access to Docker.
+  and `-p` are as for `edge deploy`, and with `--servers` only a server of that list is allowed. It needs key login, and on the server `python3`, `openssl` and access to Docker.
 - It reads every file in the edge's `dynamic/` folder, also those that other tools put there. A router with a resolver
   uses that resolver's certificates. One without a resolver uses any that covers its name, such as a wildcard. A name
   that only the catch-all's pattern matches is not in use: no router asks for its certificate.

@@ -178,6 +178,46 @@ class Certs(unittest.TestCase):
         self.assertEqual(calls[0][0][-3:], ["-p", "2222", "me@edge"])
         self.assertEqual(calls[0][2], ("~/site-edge",))
 
+    def test_caller_records(self):
+        """With --servers, only its servers, as for edge deploy."""
+        one = {"servers": [{"target": "staging", "port": 2222, "remote_dir": "/edge"}]}
+        two = {"servers": [*one["servers"], {"target": "live"}]}
+
+        def ssh(records, *args):
+            calls = []
+
+            def remote(command, script, *rest):
+                calls.append(([word for word in command if word != "BatchMode=yes"][-3:], rest))
+                return json.dumps(found())
+
+            log = io.StringIO()
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                patch.object(edge_certs, "remote", remote),
+                patch.object(edge_certs, "find_tools"),
+                patch("sys.stdin", io.StringIO(json.dumps(records))),
+                redirect_stdout(log),
+            ):
+                file = Path(tmp) / "servers.json"
+                file.write_text(json.dumps(records))
+                for source in (str(file), "-"):
+                    edge_certs.main([*args, "--servers", source])
+            self.assertEqual(calls[0], calls[1])
+            return calls[0]
+
+        for start in ([], ["prune"]):
+            with self.subTest(start):
+                self.assertEqual(ssh(one, *start), (["-p", "2222", "staging"], ("/edge",)))
+                self.assertEqual(ssh(two, *start, "staging"), (["-p", "2222", "staging"], ("/edge",)))
+                got = ssh(two, *start, "staging", "-p", "22", "--remote-dir", "/other")
+                self.assertEqual(got, (["-p", "22", "staging"], ("/other",)))
+                with self.assertRaisesRegex(ValueError, "other isn't in the caller's server records"):
+                    ssh(one, *start, "other")
+                with self.assertRaisesRegex(ValueError, "name a server"):
+                    ssh(two, *start)
+        # Without --servers any target goes.
+        self.assertEqual(self.command("other")[2][0][0][-1], "other")
+
     def test_prune(self):
         code, log, calls = self.command("prune", "me@edge", "--remote-dir", "/edge")
         self.assertEqual((code, len(calls)), (0, 2))
