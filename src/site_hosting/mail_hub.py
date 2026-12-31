@@ -586,19 +586,21 @@ def add_mailbox(directory: str, address: str, catch_all: bool | None) -> None:
 
 def refuse_loops(boxes: set[str], lines: dict[str, list[str]], changed: dict, gone: str | None = None) -> None:
     """The one check for each change to copies and aliases. ``changed`` has the new targets of the lines that change, and
-    ``gone`` is a mailbox that goes. No mail may stop arriving, and an addition may not close a circle either, even one
-    that Postfix could leave. A removal may, since it could be part of a cleanup."""
+    ``gone`` is a mailbox that goes. No mail may stop arriving. And no added target may lead back to its own line, even
+    where Postfix could leave that circle. A removal can't add one, unless mail falls to another line. It may do that,
+    since it could be part of a cleanup."""
     before = {name: [target.lower() for target in targets] for name, targets in lines.items()}
     after = {name: targets for name, targets in {**before, **changed}.items() if targets}
-    circles, failures = mail_check.new_loops((boxes, before), (boxes - {gone}, after))
-    adding = any(set(targets) - set(before.get(name, ())) for name, targets in changed.items())
+    failures = mail_check.new_failures((boxes, before), (boxes - {gone}, after))
     if failures:
         raise ValueError(
             f"after this, mail to {', '.join(sorted(failures))} would go round in a loop and not arrive. "
             "First delete the alias or the copy that leads back (mail alias list)"
         )
-    if circles and adding:
-        raise ValueError(f"mail to {', '.join(sorted(circles))} would go round in a loop")
+    for name, targets in changed.items():
+        for target in set(targets) - {name, *before.get(name, ())}:
+            if source := mail_check.leads_back(name, target, boxes, after):
+                raise ValueError(f"mail to {source} would go round in a loop, since {target} leads back to it")
 
 
 def delete_mailbox(directory: str, address: str, delete_mail: bool) -> None:

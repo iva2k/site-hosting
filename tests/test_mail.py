@@ -522,7 +522,6 @@ class Check(unittest.TestCase):
         self.assertEqual(
             follow("nobody@a.test", **closed), (["alerts@a.test", "nobody@a.test", "third@a.test"], [])
         )
-        self.assertTrue(mail_check.follow("nobody@a.test", boxes, {**own, **closed}).circle)
         # Two ways round: only the second passes no mailbox's line. (Postfix gives up here too.)
         two = {
             "x@a.test": ["y@a.test", "alerts@a.test"],
@@ -593,6 +592,30 @@ class Check(unittest.TestCase):
             self.assertEqual(change(alias, address, circle, "delete"), 1)
         self.assertTrue(change("reader@a.test", None, circle, "delete mailbox"))
         self.assertEqual(change("alerts@a.test", "reader@a.test", {"@a.test": ["third@a.test"]}), 1)
+        # Both reach the circle of third and the catch-all already. That doesn't hide the way back that a copy adds.
+        reached = {
+            "@a.test": ["third@a.test"],
+            "third@a.test": ["third@a.test", "info@a.test"],
+            "reader@a.test": ["reader@a.test", "third@a.test"],
+        }
+        text = "mail to third@a.test would go round in a loop, since reader@a.test leads back to it"
+        self.assertEqual(change("third@a.test", "reader@a.test", reached), text)
+        self.assertEqual(change("alerts@a.test", "third@a.test", reached), 1)  # leads into the circle, not back
+        for alias, address in (("reader@a.test", "third@a.test"), ("third@a.test", "info@a.test")):
+            self.assertEqual(change(alias, address, reached, "delete"), 1)
+        # Nor does a loop that never ends: alerts and its tagged copy, from before these checks.
+        endless = {"alerts@a.test": ["alerts@a.test", "alerts+tag@a.test"]}
+        into = {
+            "third@a.test": ["third@a.test", "alerts@a.test", "reader@a.test"],
+            "reader@a.test": ["reader@a.test", "alerts@a.test"],
+        }
+        self.assertEqual(follow("reader@a.test", **endless, **into), "loop")
+        self.assertRegex(
+            change("reader@a.test", "third@a.test", {**endless, **into}), "since third@a.test leads back"
+        )
+        # A way back that only one tag takes, which gets its line as it grows.
+        grown = {"third+a+b@a.test": ["reader+b@a.test"]}
+        self.assertRegex(change("reader@a.test", "third+a@a.test", grown), "mail to reader\\+b@a.test would")
         # A loop that was there before doesn't stop an alias that has nothing to do with it.
         self.assertEqual(change("info@a.test", "third@a.test", closed), 1)
 
