@@ -420,6 +420,65 @@ class Check(unittest.TestCase):
             self.assertEqual(mail_hub.alias(options), 0)
             setup.assert_called_with("/x", "alias", "del", options.alias, options.address)
 
+    def test_copy_of_a_mailbox(self):
+        """An alias on a mailbox adds a target to its own line, and the mailbox stays in it."""
+        record = mail_hub.Record("/x", "ops@elsewhere.test", {})
+        lines = {
+            "alerts@shop.test": ["alerts@shop.test"],
+            "mail@shop.test": ["mail@shop.test"],
+            "@shop.test": ["mail@shop.test"],
+            "info@shop.test": ["alerts@shop.test"],
+        }
+
+        def run(do, alias, address):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                mail_hub.alias(argparse.Namespace(do=do, alias=alias, address=address))
+            return out.getvalue()
+
+        with (
+            patch.object(mail_hub, "installed", return_value=record),
+            patch.object(mail_hub, "mailboxes", return_value=["alerts@shop.test", "mail@shop.test"]),
+            patch.object(mail_hub, "aliases", side_effect=lambda _: {k: list(v) for k, v in lines.items()}),
+            patch.object(mail_hub, "add_copy") as copy,
+            patch.object(mail_hub, "setup") as setup,
+        ):
+            out = run("add", "alerts@shop.test", "mail@shop.test")
+            self.assertIn("mail@shop.test can now send as alerts@shop.test too", out)
+            self.assertIn("alerts@shop.test -> alerts@shop.test, mail@shop.test", out)
+            copy.assert_called_once_with("/x", "alerts@shop.test", "mail@shop.test")
+            setup.assert_not_called()
+            lines["alerts@shop.test"].append("mail@shop.test")
+            for alias, address, why in (
+                ("mail@shop.test", "alerts@shop.test", "loop"),
+                ("mail@shop.test", "info@shop.test", "loop"),  # through another alias
+                ("mail@shop.test", "nobody@shop.test", "loop"),  # through the catch-all
+                ("mail@shop.test", "mail@shop.test", "itself"),
+                ("alerts@shop.test", "me@away.test", "outside"),
+                ("alerts@shop.test", "mail@shop.test", "already"),
+            ):
+                with self.subTest(alias=alias, address=address), self.assertRaisesRegex(ValueError, why):
+                    run("add", alias, address)
+            copy.assert_called_once()
+            run("delete", "alerts@shop.test", "mail@shop.test")
+            setup.assert_called_once_with("/x", "alias", "del", "alerts@shop.test", "mail@shop.test")
+            with self.assertRaisesRegex(ValueError, "keeps its mail out of a catch-all"):
+                run("delete", "alerts@shop.test", "alerts@shop.test")
+            setup.reset_mock()
+            with patch.object(mail_hub, "confirm"), contextlib.redirect_stdout(io.StringIO()):
+                mail_hub.delete_mailbox("/x", "alerts@shop.test", False)
+            self.assertEqual(
+                [call.args[1:] for call in setup.call_args_list],
+                [
+                    ("alias", "del", "alerts@shop.test", "mail@shop.test"),
+                    ("email", "del", "-n", "alerts@shop.test"),
+                ],
+            )
+
+    def test_check_sees_a_copy(self):
+        own = "mail@shop.test mail@shop.test"
+        self.live = LIVE.replace(own, own + "\nalerts@shop.test alerts@shop.test,mail@shop.test")
+        self.assertEqual(self.check()[0], 0)
+
     def test_routes(self):
         self.live = LIVE.replace("@shop.test [smtp.out.test]:587\n", "")
         self.differs("@shop.test sends through no relay, not [smtp.out.test]:587", "shop.test")

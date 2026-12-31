@@ -139,6 +139,23 @@ def local_domains(mailboxes: set[str], aliases: dict[str, list[str]]) -> set[str
     return {address.rpartition("@")[2].lower() for address in mailboxes | aliases.keys()}
 
 
+def follow(address: str, mailboxes: set[str], aliases: dict[str, list[str]]) -> tuple[set[str], list[str]]:
+    """Every address that mail to this one passes or reaches, and those among them that nothing takes."""
+    todo, seen, lost = [address], set(), []
+    while todo:
+        at = todo.pop()
+        if at in seen:
+            continue
+        seen.add(at)
+        targets = aliases.get(at)
+        if targets is None and at not in mailboxes:
+            targets = aliases.get("@" + at.rpartition("@")[2])
+            if targets is None:
+                lost.append(at)
+        todo += [target for target in targets or [] if target != at]
+    return seen, lost
+
+
 def _receiving(domain: Domain, live: Live, report: Report) -> None:
     """The domain's mail lands in a mailbox: its own, or its primary domain's when it only receives."""
     home = domain.alias_of if domain.mail == "receive-only" and domain.alias_of else domain.name
@@ -149,26 +166,11 @@ def _receiving(domain: Domain, live: Live, report: Report) -> None:
     else:
         report.bad(f"no mailbox at {home}: sudo site-hosting mail mailbox add mail@{home}")
 
-    def lands(address: str) -> tuple[list[str], list[str]]:
-        """The mailboxes that take mail to address, and the addresses on its way that nothing takes."""
-        todo, seen, lost = [address], set(), []
-        while todo:
-            at = todo.pop()
-            if at in seen:
-                continue
-            seen.add(at)
-            targets = live.aliases.get(at)
-            if targets is None and at not in live.mailboxes:
-                targets = live.aliases.get("@" + at.rpartition("@")[2])
-            if targets is None and at not in live.mailboxes:
-                lost.append(at)
-            todo += [target for target in targets or [] if target != at]
-        return sorted(a for a in seen if a in live.mailboxes), lost
-
     catch_all = "@" + domain.name in live.aliases
     wanted = ["@" + domain.name] if catch_all else [f"{user}@{domain.name}" for user in ("dmarc", "postmaster")]
     for address in wanted:
-        found, lost = lands(address)
+        seen, lost = follow(address, live.mailboxes, live.aliases)
+        found = sorted(seen & live.mailboxes)
         what = f"catch-all {address}" if catch_all else address
         if lost or not found:
             report.bad(
