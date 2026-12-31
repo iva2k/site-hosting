@@ -1,0 +1,159 @@
+import io
+import json
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
+
+from site_hosting import edge_certs
+
+DAY = 86400
+NOW = 1_800_000_000  # 2027-01-15
+ROUTES = r"""
+http:
+  routers:
+    apache:
+      rule: 'HostRegexp(`^(.+\.)?a\.test$`)'
+      tls: {certResolver: le-http, domains: [{main: A.test, sans: [www.a.test]}]}
+    dev: {rule: "Host(`dev.a.test`) || Host(`dev2.a.test`)", tls: {certResolver: le-http}}
+    wild: {rule: "HostRegexp(`w`)", tls: {certResolver: le-dns, domains: [{main: w.test, sans: ["*.w.test"]}]}}
+    passed: {rule: "Host(`imap.a.test`)", entryPoints: [web]}
+"""
+FLAGS = [
+    "--providers.file.directory=/etc/traefik/dynamic",
+    "--certificatesresolvers.le-http.acme.storage=/letsencrypt/acme-le-http.json",
+    "--certificatesresolvers.le-dns.acme.storage=/letsencrypt/acme-le-dns.json",
+]
+
+
+def item(names, resolver="le-http", days=60):
+    main, *sans = names.split()
+    end = {60: "Mar 16 08:00:00 2027 GMT", -1: "Jan 14 08:00:00 2027 GMT"}[days]
+    key = [f"acme-{resolver}.json", resolver, main, sans, "checksum of " + names]
+    return {"key": key, "notBefore": "Dec 16 08:00:00 2026 GMT", "notAfter": end}
+
+
+def found(*certificates, routes=ROUTES, args=FLAGS, **files):
+    files = {"dynamic/routes.yml": routes, **{f"dynamic/{name}.yml": text for name, text in files.items()}}
+    return {"files": files, "routes": "digest", "args": args, "certificates": list(certificates)}
+
+
+def unused(*certificates, **options):
+    rows, notes = edge_certs.judge(found(*certificates, **options), NOW)
+    return [row.key[2] for row, users in rows if not users], notes
+
+
+class Certs(unittest.TestCase):
+    def test_what_a_route_uses(self):
+        names, notes = unused(
+            item("a.test www.a.test"),
+            item("dev2.a.test"),
+            item("w.test *.w.test", "le-dns"),
+            # Taken off the edge. The catch-all's pattern still matches it, but nothing asks for it.
+            item("old.a.test"),
+            item("gone.test"),
+            # Passed on to another service on port 80, which has its own.
+            item("imap.a.test"),
+            # From before the wildcard.
+            item("w.test www.w.test"),
+        )
+        self.assertEqual(names, ["old.a.test", "gone.test", "imap.a.test", "w.test"])
+        self.assertEqual(notes, [])
+
+    def test_a_name_without_a_valid_certificate_of_its_resolver(self):
+        # Traefik asks for none while another one covers the name, so removing that would cause a request.
+        old = item("w.test www.w.test")
+        self.assertEqual(unused(old)[0], [])
+        self.assertEqual(unused(old, item("w.test *.w.test", "le-dns", -1))[0], [])
+        self.assertEqual(unused(old, item("w.test *.w.test", "le-dns"))[0], ["w.test"])
+
+    def test_routers_without_a_resolver(self):
+        wildcard = item("c.test *.c.test", "le-dns")
+        self.assertEqual(unused(wildcard)[0], ["c.test"])
+        for router in (
+            "{rule: 'Host(`tool.c.test`)', tls: {}}",
+            '{rule: "PathPrefix(`/x`) && Host(`o.test`, `tool.c.test`)", tls: true}',
+            r"{rule: 'HostRegexp(`^[a-z]+\.c\.test$`)', tls: {}}",
+            r"{rule: 'HostRegexp(`^(one|two)\.c\.test$`)', tls: {}}",
+            "{rule: 'HostRegexp(`(?<x>[`)', tls: {}}",
+            "{rule: 'HostRegexp(`.+`)', tls: {}}",
+        ):
+            with self.subTest(router):
+                tool = "http: {routers: {tool: " + router + "}}"
+                self.assertEqual(unused(wildcard, tool=tool)[0], [])
+        for tool in (
+            "tcp: {routers: {tool: {rule: 'HostSNI(`tool.c.test`)', tls: {}}}}",
+            "tls: {stores: {default: {defaultGeneratedCert: {resolver: le-dns, domain: {main: c.test}}}}}",
+        ):
+            self.assertEqual(unused(wildcard, tool=tool)[0], [])
+        # Two labels are too deep for the wildcard, and a TLS passthrough needs no certificate here.
+        for tool in (
+            "http: {routers: {tool: {rule: 'Host(`a.b.c.test`)', tls: {}}}}",
+            "tcp: {routers: {tool: {rule: 'HostSNI(`tool.c.test`)', tls: {passthrough: true}}}}",
+        ):
+            self.assertEqual(unused(wildcard, tool=tool)[0], ["c.test"])
+
+    def test_settings(self):
+        # A store that no resolver reads any more serves nothing.
+        self.assertEqual(unused(item("a.test", "le"), item("a.test www.a.test"))[0], ["a.test"])
+        self.assertEqual(unused(item("a.test", "le"))[0], ["a.test"])
+        self.assertEqual(unused(item("a.test", "le"), args=[])[0], [])
+        self.assertEqual(unused(item("imap.a.test"), args=[*FLAGS, "--entrypoints.web.http.tls=true"])[0], [])
+        self.assertIn("docker", unused(args=[*FLAGS, "--providers.docker=true"])[1][0])
+        self.assertIn("any", unused(tool="http: {routers: {any: {rule: 'PathPrefix(`/`)', tls: {}}}}")[1][0])
+
+    def test_files_that_cannot_be_read(self):
+        for text in ('http: {routers: {{ env "X" }}}', "a: [", "- a"):
+            with self.subTest(text), self.assertRaisesRegex(ValueError, "dynamic/tool.yml"):
+                unused(tool=text)
+        self.assertEqual(unused(tool="# {{ a comment }}\n")[0], [])
+
+    def command(self, *args, answer="y", certificates=(item("a.test www.a.test"), item("gone.test"))):
+        """Run it with a made-up server, and return the code, the output and the calls."""
+        calls = []
+
+        def remote(command, script, *rest):
+            calls.append((command, script, rest))
+            return json.dumps(found(*certificates)) if script == edge_certs.READ else "Removed 1.\n"
+
+        log = io.StringIO()
+        with (
+            patch.object(edge_certs, "remote", remote),
+            patch.object(edge_certs, "find_tools"),
+            patch.object(edge_certs, "load_servers", return_value=[{"target": "me@edge", "port": 2222}]),
+            patch.object(edge_certs.time, "time", return_value=NOW),
+            patch("site_hosting.ask.interactive", return_value=answer is not None),
+            patch("builtins.input", return_value=answer),
+            redirect_stdout(log),
+            redirect_stderr(log),
+        ):
+            try:
+                code = edge_certs.main(list(args))
+            except ValueError as error:
+                code = str(error)
+        return code, log.getvalue(), calls
+
+    def test_list(self):
+        code, log, calls = self.command()
+        self.assertEqual((code, len(calls)), (0, 1))
+        self.assertIn("a.test www.a.test\n    2026-12-16 to 2027-03-16, 60 days left; used by apache", log)
+        self.assertIn("gone.test\n    2026-12-16 to 2027-03-16, 60 days left; unused", log)
+        self.assertIn("2 certificates, 1 unused", log)
+        self.assertEqual(calls[0][0][-3:], ["-p", "2222", "me@edge"])
+        self.assertEqual(calls[0][2], ("~/site-edge",))
+
+    def test_prune(self):
+        code, log, calls = self.command("prune", "me@edge", "--remote-dir", "/edge")
+        self.assertEqual((code, len(calls)), (0, 2))
+        self.assertNotIn("www.a.test", log)
+        self.assertEqual(calls[1][2][0], "/edge")
+        order = json.loads(calls[1][2][1])
+        self.assertEqual(order, {"routes": "digest", "remove": [item("gone.test")["key"]]})
+        for answer, why in (("n", "declined"), ("", "declined"), (None, "a terminal is required for this step")):
+            code, log, calls = self.command("prune", answer=answer)
+            self.assertEqual((code, len(calls)), (why, 1))
+        code, log, calls = self.command("prune", certificates=[item("a.test www.a.test")])
+        self.assertEqual((code, len(calls)), (0, 1))
+
+
+if __name__ == "__main__":
+    unittest.main()

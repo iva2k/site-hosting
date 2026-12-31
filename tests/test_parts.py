@@ -29,6 +29,7 @@ domains:
 CORE = {"__init__", "ask", "files", "login", "remote", "server", "session", "sites", "ssh"}
 PARTS = {
     "edge": {
+        "edge_certs",
         "edge_deploy",
         "edge_diff",
         "edge_interview",

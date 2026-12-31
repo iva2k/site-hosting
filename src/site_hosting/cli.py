@@ -12,6 +12,7 @@ from pathlib import Path
 from . import (
     agents,
     apache,
+    edge_certs,
     edge_needs,
     login,
     mail_config,
@@ -95,6 +96,8 @@ def run() -> int:
     if args[:2] in (["edge", "deploy"], ["edge", "diff"]):
         sys.argv = ["site-hosting edge " + args[1], *args[2:]]
         return edge(diff_only=args[1] == "diff")
+    if args[:2] == ["edge", "certs"]:
+        return edge_certs.main(args[2:])
     parser = argparse.ArgumentParser(prog="site-hosting", description=__doc__)
     parser.add_argument("--version", action="version", version=version_label())
     commands = parser.add_subparsers(required=True, dest="command")
@@ -102,6 +105,7 @@ def run() -> int:
     sub = traefik.add_subparsers(required=True)
     sub.add_parser("diff", help="Compare rendered files with the live edge")
     sub.add_parser("deploy", help="Render or deploy the edge")
+    sub.add_parser("certs", help="List the edge's certificates, or remove unused ones (certs prune)")
     sites = commands.add_parser("sites", help="List sites and aliases")
     sites.add_argument("--config", default=DEFAULT, help="inventory file or - for stdin")
     health = commands.add_parser("check", help="Check HTTPS, Apache and deployed content")

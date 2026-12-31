@@ -388,13 +388,7 @@ echo | openssl s_client -connect example.com:443 -servername example.com 2>/dev/
   | openssl x509 -noout -subject -issuer -dates
 
 # What certs has Traefik actually obtained?
-ssh user@host '
-  TID=$(docker compose -f ~/site-edge/docker-compose.yml ps -q traefik)
-  docker exec "$TID" cat /letsencrypt/acme.json | python3 -c "
-import json,sys; d=json.load(sys.stdin)
-for c in d.get(\"le\",{}).get(\"Certificates\") or []:
-    print(c[\"domain\"][\"main\"], \"+\", c[\"domain\"].get(\"sans\") or [])"
-'
+site-hosting edge certs user@host
 ```
 
 ### Renewal and expiry monitoring
@@ -422,6 +416,38 @@ docker compose up -d --force-recreate traefik
 ```
 
 The stored certs survive, and Traefik renews only those that are due. Use `--force-recreate` rather than `docker compose restart`, which does not reload `.env`.
+
+### List certificates and remove unused ones
+
+Traefik never deletes a certificate. A name that you take off the edge stays in the store, and Traefik goes on trying
+to renew it, which fails once the name leads elsewhere.
+
+```bash
+site-hosting edge certs user@edge-host         # changes nothing
+site-hosting edge certs prune user@edge-host   # shows the unused ones, asks, then removes them
+```
+
+- The first shows each store's certificates with their names, dates and days left, and the routers that use them. It
+  never shows a key. Without a server it takes the only one deployed from here; `--sites`, `--servers`, `--remote-dir`, `-i`
+  and `-p` are as for `edge deploy`. It needs key login, and on the server `python3`, `openssl` and access to Docker.
+- It reads every file in the edge's `dynamic/` folder, also those that other tools put there. A router with a resolver
+  uses that resolver's certificates. One without a resolver uses any that covers its name, such as a wildcard. A name
+  that only the catch-all's pattern matches is not in use: no router asks for its certificate.
+- A store that no resolver in Traefik's settings reads is not in use either.
+- It stops at a file that it can't read for sure, such as a Go template, and says when a router takes any name or
+  Traefik has other sources of routes. Then look at the list yourself.
+
+`prune` always asks, so it needs a terminal. It stops Traefik, since Traefik holds its stores in memory and writes them
+back: **every site is down for some seconds**. It keeps each changed store as it was next to the store, in the
+container's `/letsencrypt`. These copies hold private keys too, so delete them when all is well. To put one back, on the
+server in the edge's directory:
+
+```bash
+docker compose stop traefik
+docker compose run --rm --no-deps --entrypoint cp traefik -p \
+  /letsencrypt/acme-le-http.json.bak-20260101-120000 /letsencrypt/acme-le-http.json
+docker compose start traefik
+```
 
 ### Switching to DNS-01 wildcard
 
@@ -806,7 +832,7 @@ Lego (Traefik's ACME library) only knows the providers in <https://go-acme.githu
 
 #### Stale `acme.json` from a pre-multi-resolver deploy
 
-If you upgraded to multi-resolver from an older deploy, you may see a `providerName=le.acme` line in the logs alongside the new `le-http.acme` / `le-dns-*.acme` lines. That's a leftover `/letsencrypt/acme.json` (the pre-rename single-resolver store). Harmless - no router references it - but you can clean up:
+If you upgraded to multi-resolver from an older deploy, you may see a `providerName=le.acme` line in the logs alongside the new `le-http.acme` / `le-dns-*.acme` lines. That's a leftover `/letsencrypt/acme.json` (the pre-rename single-resolver store). Harmless - no router references it - but you can clean up. [`edge certs prune`](#list-certificates-and-remove-unused-ones) removes the certificates of a store that no resolver reads. By hand:
 
 ```bash
 ssh user@edge-host

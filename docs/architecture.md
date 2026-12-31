@@ -148,7 +148,7 @@ No command is renamed, and none gets a second name.
 | | Install | Show changes | Check |
 | --- | --- | --- | --- |
 | Server | `server install NAME` (new) | asks before each change | `server status` |
-| edge | `edge deploy` | `edge diff` | `check --only cert,names` |
+| edge | `edge deploy`, `edge certs prune` | `edge diff` | `check --only cert,names`, `edge certs` |
 | web | `apache install` | `apache status` | `apache test`, `check` |
 | mail | `mail install` | `mail status` | `mail check` |
 
