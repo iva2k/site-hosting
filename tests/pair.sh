@@ -86,8 +86,17 @@ web-log)
   grep -E "^$third .*visitor.* 200 " "$log"
   grep -E "^$third .*direct.* 403 " "$log"
   if grep -F 203.0.113.9 "$log"; then exit 1; fi
-  # Back to an edge on this server.
-  bin/site-hosting apache install --address 127.0.0.1
+  # The edge moves onto this server: what server install and edge deploy run then.
+  step() {
+    PYTHONPATH=src python3 -c 'from site_hosting.web_server import web_step; print(web_step(address="127.0.0.1").script)'
+    printf 'set -u; DIR=%s\n%s\n' "$PWD" "$1"
+  }
+  step 'web_inspect; web_installed' | bash > /tmp/preview
+  cat /tmp/preview
+  grep -Fx 'plan: answer only an edge on this server, not at the recorded address' /tmp/preview
+  grep -F '"address"' /etc/apache2/site-hosting.json
+  step 'web_prepare; web_install' | bash
+  if step 'web_inspect; web_installed' | bash | grep '^plan'; then exit 1; fi
   sleep 1
   if curl -s -o /dev/null "http://$(address web1):888/"; then exit 1; fi
   [[ $(get -H "Host: www.$site" http://127.0.0.1:888/) == 200 ]]

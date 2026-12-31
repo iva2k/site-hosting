@@ -57,6 +57,9 @@ sudo site-hosting apache install --address 192.0.2.10 --edge 192.0.2.1   # the s
 sudo site-hosting apache install --address 127.0.0.1                     # back to an edge on this server
 ```
 
+When the inventory puts the edge on the web server itself, `server install NAME --config FILE` and
+`edge deploy --sites FILE` end the access from elsewhere too.
+
 It writes `/etc/apache2/conf-enabled/site-hosting-edge.conf` and records both addresses, so later installs keep them.
 Loopback stays open for `apache test`.
 

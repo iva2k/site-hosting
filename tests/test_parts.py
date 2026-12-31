@@ -13,7 +13,7 @@ from unittest.mock import patch
 import yaml
 
 import site_hosting
-from site_hosting import cli
+from site_hosting import cli, edge_deploy, web_server
 from site_hosting.edge_deploy import send_to_servers
 from site_hosting.edge_interview import interview
 from site_hosting.sites import parse
@@ -67,6 +67,22 @@ class Parts(unittest.TestCase):
             for name in names:
                 wrong = set(imported(modules[name])) & set(modules) - CORE - names
                 self.assertFalse(wrong, f"{name} belongs to {part} and imports {wrong}")
+
+    def test_deploy_ends_access_from_elsewhere(self):
+        """edge deploy with an inventory sets Apache up as server install does; without one it leaves the record."""
+        for sites, wanted in ((SERVERS, "127.0.0.1"), (None, None)):
+            args = ["edge deploy", "both.test", "--no-record", "--server-only"]
+            with (
+                self.subTest(sites),
+                patch("sys.argv", [*args, "--sites", "x"] if sites else args),
+                patch.object(edge_deploy, "load", return_value=parse(SERVERS)),
+                patch.object(edge_deploy, "session"),
+                patch.object(edge_deploy, "server_step", return_value=0),
+                patch.object(cli, "web_step") as step,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(cli.edge(), 0)
+                step.assert_called_once_with("127.0.0.1:880", wanted)
 
     def test_backend(self):
         inv = parse(SERVERS)
@@ -230,6 +246,11 @@ domains:
             self.assertEqual(install("web1"), ("admin", ["web"]))
             script = step.call_args.args[1][0].script
             self.assertIn("LISTEN=127.0.0.1:8880\nACCESS=(--address 192.0.2.10 --edge 192.0.2.1)\n", script)
+            # Both parts on one server: whatever an install before let in is ended.
+            self.assertEqual(install("both"), ("both.test", ["web"]))
+            self.assertIn(web_server.RECORDED_ACCESS, step.call_args.args[1][0].script)
+            self.assertIn("\nACCESS=()\n", web_server.web_step("127.0.0.1:880").script)
+            self.assertNotIn(web_server.RECORDED_ACCESS, web_server.web_step("127.0.0.1:880").script)
             for name in (None, "typo"):
                 with self.assertRaises(ValueError):
                     install(name)

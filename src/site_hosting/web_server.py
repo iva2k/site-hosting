@@ -12,6 +12,12 @@ LISTEN=127.0.0.1:$(sed -nE 's/^ *"port": ([0-9]+),?$/\1/p' /etc/apache2/site-hos
 if [ "$LISTEN" = 127.0.0.1: ]; then LISTEN=127.0.0.1:880; fi
 """
 
+# Only where there is something to end: an older checkout, before its update, doesn't know --address.
+RECORDED_ACCESS = r"""
+ACCESS=()
+if grep -Eq '^ *"address": "' /etc/apache2/site-hosting.json 2>/dev/null; then ACCESS=(--address 127.0.0.1); fi
+"""
+
 SCRIPT = r"""
 MODULES="headers rewrite remoteip deflate expires"
 PORTS=/etc/apache2/ports.conf
@@ -35,6 +41,7 @@ listens_on_port() {
 
 web_inspect() {
   local off onport files
+  if [ "${ACCESS[*]}" = "--address 127.0.0.1" ]; then echo "plan: answer only an edge on this server, not at the recorded address"; fi
   if [ ! -f "$PORTS" ]; then
     echo "plan: once apache2 is in: enable modules $MODULES, and Listen $LISTEN in ports.conf instead of Listen 80"
     [ ${#ACCESS[@]} = 0 ] || echo "plan: let the edge in: site-hosting apache install ${ACCESS[*]}"
@@ -103,10 +110,14 @@ web_install() {
 def web_step(listen: str | None = None, address: str | None = None, edges: Sequence[str] = ()) -> Step:
     """Apache's setup. ``listen`` (127.0.0.1:<port>) is where the edge sends the sites' requests.
 
-    With an edge on another server it sends them to ``address``, and only ``edges`` may."""
+    With an edge on another server it sends them to ``address``, and only ``edges`` may. 127.0.0.1 ends that on a server
+    where an install before allowed it; without an address, that install's stays."""
     start = f"LISTEN={shlex.quote(listen)}" if listen else INSTALLED_LISTEN
-    access = shlex.join(["--address", address, "--edge", *edges]) if address else ""
-    start += f"\nACCESS=({access})\n"
+    if address == "127.0.0.1":
+        start += RECORDED_ACCESS
+    else:
+        access = shlex.join(["--address", address, "--edge", *edges]) if address else ""
+        start += f"\nACCESS=({access})\n"
     return Step("web", "Apache's port", "apache2 git rsync", start + SCRIPT)
 
 

@@ -60,7 +60,7 @@ def install(options) -> int:
     if listen:
         steps = [web_step(f"127.0.0.1:{listen[1]}", listen[0], inventory.edges())]
     else:
-        steps = [web_step()] if inventory.has(name, "web") else []
+        steps = [web_step(address="127.0.0.1")] if inventory.has(name, "web") else []
     if inventory.has(name, "mail"):
         steps.append(mail_config.mail_step())
     with session(server["ssh"], options.identity, options.port) as login:

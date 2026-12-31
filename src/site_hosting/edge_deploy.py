@@ -254,8 +254,9 @@ def deploy_all(args: argparse.Namespace) -> int:
     return 0 if all(outcome == "ok" for _, outcome in results) else 1
 
 
-def main(diff_only: bool = False, web_step: Callable[[str], Step] | None = None) -> int:
-    """Entry point. ``web_step`` sets Apache up on a server that has the web part too, given its Listen."""
+def main(diff_only: bool = False, web_step: Callable[..., Step] | None = None) -> int:
+    """Entry point. ``web_step`` sets Apache up on a server that has the web part too, given its Listen
+    and, from an inventory, 127.0.0.1 as its only address."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "ssh_target",
@@ -548,7 +549,8 @@ def deploy_one(args: argparse.Namespace) -> int:
             web = args.web_step and (not inventory or inventory.has(next(iter(inventory.servers)), "web"))
             rc = server_step(
                 login,
-                [args.web_step(apache_listen(config))] if web else [],
+                # The inventory says that this Apache has its edge here. Without one, the recorded access stays.
+                [args.web_step(apache_listen(config), "127.0.0.1" if inventory else None)] if web else [],
                 directory=inventory.server["directory"] if inventory else SITE_HOSTING_DIR,
                 server_ref=args.server_ref,
                 otherwise=", or pass --no-server to deploy the edge alone",
