@@ -172,6 +172,11 @@ domains:
 
             self.assertEqual(install("router"), ("router.test", []))
             self.assertEqual(install("web1"), ("admin", ["web"]))
+            text = SERVERS.replace("[web]", "[web], address: 192.0.2.10, port: 8880")
+            load.return_value = parse(text.replace("[edge]", "[edge], address: 192.0.2.1"))
+            self.assertEqual(install("web1"), ("admin", ["web"]))
+            script = step.call_args.args[1][0].script
+            self.assertIn("LISTEN=127.0.0.1:8880\nACCESS=(--address 192.0.2.10 --edge 192.0.2.1)\n", script)
             for name in (None, "typo"):
                 with self.assertRaises(ValueError):
                     install(name)

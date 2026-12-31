@@ -1,6 +1,7 @@
 """What a server with the web part needs: Apache, its modules and its port behind the edge."""
 
 import shlex
+from collections.abc import Sequence
 
 from .server import Step
 from .sites import Inventory
@@ -36,6 +37,7 @@ web_inspect() {
   local off onport files
   if [ ! -f "$PORTS" ]; then
     echo "plan: once apache2 is in: enable modules $MODULES, and Listen $LISTEN in ports.conf instead of Listen 80"
+    [ ${#ACCESS[@]} = 0 ] || echo "plan: let the edge in: site-hosting apache install ${ACCESS[*]}"
   else
     off=$(modules_off)
     if [ -n "$off" ]; then echo "plan: enable Apache modules: $off"; else echo "ok: Apache modules: $MODULES"; fi
@@ -60,12 +62,12 @@ web_inspect() {
 web_installed() {
   local rc=0
   # Only Apache's plan knows if a kept vhost prevents the port change.
-  "$DIR/bin/site-hosting" apache status --port "${LISTEN##*:}" |
+  "$DIR/bin/site-hosting" apache status --port "${LISTEN##*:}" "${ACCESS[@]}" |
     sed -nE 's/^Keeping (Listen 127[.]0[.]0[.]1:[0-9]+[.].*--remove-listen [0-9]+)$/warn: keeping \1/p'
   rc=${PIPESTATUS[0]}
   case $rc in
     0) ;;
-    3) echo "warn: changed Apache settings stay as they are: review them with $DIR/bin/site-hosting apache status --port ${LISTEN##*:}" ;;
+    3) echo "warn: changed Apache settings stay as they are: review them with $DIR/bin/site-hosting apache status --port ${LISTEN##*:}${ACCESS[*]:+ ${ACCESS[*]}}" ;;
     *) echo "plan: install missing Apache settings" ;;
   esac
 }
@@ -86,10 +88,10 @@ web_prepare() {
 web_install() {
   local extra=() rc=0
   if [ "$web_restart" = 1 ]; then extra+=(--restart); fi
-  "$DIR/bin/site-hosting" apache install --port "${LISTEN##*:}" "${extra[@]}" || rc=$?
+  "$DIR/bin/site-hosting" apache install --port "${LISTEN##*:}" "${ACCESS[@]}" "${extra[@]}" || rc=$?
   case $rc in
     0) ;;
-    3) echo "warn: changed Apache settings were kept. Review individual files with $DIR/bin/site-hosting apache status --port ${LISTEN##*:}" ;;
+    3) echo "warn: changed Apache settings were kept. Review individual files with $DIR/bin/site-hosting apache status --port ${LISTEN##*:}${ACCESS[*]:+ ${ACCESS[*]}}" ;;
     *) echo "error: installing the Apache settings failed"; return 1 ;;
   esac
   [ -x /usr/bin/rrsync ] ||
@@ -98,9 +100,13 @@ web_install() {
 """
 
 
-def web_step(listen: str | None = None) -> Step:
-    """Apache's setup. ``listen`` (127.0.0.1:<port>) is where the edge sends the sites' requests."""
+def web_step(listen: str | None = None, address: str | None = None, edges: Sequence[str] = ()) -> Step:
+    """Apache's setup. ``listen`` (127.0.0.1:<port>) is where the edge sends the sites' requests.
+
+    With an edge on another server it sends them to ``address``, and only ``edges`` may."""
     start = f"LISTEN={shlex.quote(listen)}" if listen else INSTALLED_LISTEN
+    access = shlex.join(["--address", address, "--edge", *edges]) if address else ""
+    start += f"\nACCESS=({access})\n"
     return Step("web", "Apache's port", "apache2 git rsync", start + SCRIPT)
 
 

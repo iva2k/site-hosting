@@ -55,7 +55,11 @@ def install(options) -> int:
         if inventory.single and options.name not in (server["host"], server["ssh"]):
             raise ValueError(f"no server {options.name} in the inventory. It has {server['ssh']}")
     name = next(key for key, value in inventory.servers.items() if value is server)
-    steps = [web_step()] if inventory.has(name, "web") else []
+    listen = inventory.listen(name)
+    if listen:
+        steps = [web_step(f"127.0.0.1:{listen[1]}", listen[0], inventory.edges())]
+    else:
+        steps = [web_step()] if inventory.has(name, "web") else []
     if inventory.has(name, "mail"):
         steps.append(mail_config.mail_step())
     with session(server["ssh"], options.identity, options.port) as login:
@@ -156,9 +160,22 @@ def run() -> int:
         action.add_argument(
             "--reinstall",
             nargs="*",
-            choices=("ports.conf", "status.conf", "000-parking.conf", "index.html", "robots.txt"),
+            choices=(
+                "ports.conf",
+                "status.conf",
+                "000-parking.conf",
+                "index.html",
+                "robots.txt",
+                apache.EDGE.name,
+            ),
             help="replace changed files by name (omit names for all settings, keeping a custom page)",
         )
+        action.add_argument(
+            "--address",
+            metavar="IP",
+            help="listen here too, for an edge on another server (127.0.0.1: no longer; --config has it)",
+        )
+        action.add_argument("--edge", nargs="+", metavar="IP", help="with --address: the only machines let in")
         action.add_argument("--restart", action="store_true", help=argparse.SUPPRESS)
     hub = commands.add_parser("mail", help="Run the mail hub, on the mail server")
     actions = hub.add_subparsers(dest="action", required=True)

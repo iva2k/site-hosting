@@ -116,9 +116,13 @@ class Inventory:
         return server["address"], server["port"]
 
     def edges(self) -> list[str]:
-        """The addresses from which the edges of these domains send their requests."""
-        used = {domain.edge_server for domain in self.domains.values() if domain.edge_server}
-        return sorted({self.all_servers[name]["address"] for name in used})
+        """The addresses from which edges send requests to the Apache of another server."""
+        servers = self.all_servers.values()
+        return sorted(s["address"] for s in servers if "address" in s and "edge" in s["parts"])
+
+    def edge_host(self, domain: Domain) -> str:
+        """The host that a domain's names must lead to."""
+        return self.all_servers[domain.edge_server]["host"] if domain.edge_server else self.server["host"]
 
     def named(self, name: str) -> str:
         """The server with this name or SSH alias."""

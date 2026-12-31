@@ -54,6 +54,21 @@ def runner_inputs():
         print(f"ssh={ssh}\nhttps={https}\nkey<<END\n{key}\nEND\nhosts<<END\n{hosts}\nEND", file=outputs)
 
 
+def pair():
+    """An edge and a web server apart (pair.sh). It shares nothing with the other checks but the client."""
+    for service, phase in (
+        ("web1", "web-setup"),
+        ("router", "edge"),
+        ("client", "deploy"),
+        ("web1", "web-check"),
+        ("client", "third"),
+        ("web1", "web-log"),
+    ):
+        # A client of its own for the deploy, which writes ~/.ssh.
+        run = ("run", "--rm", "-T") if phase == "deploy" else ("exec", "-T")
+        compose(*run, service, "bash", "tests/pair.sh", phase)
+
+
 def test():
     def server(*args):
         compose("exec", "-T", "server", *args)
@@ -63,6 +78,7 @@ def test():
 
     client("first")
     with ThreadPoolExecutor() as pool:
+        apart = pool.submit(pair)
         if RUNNER:
             stall = pool.submit(
                 subprocess.run,
@@ -92,6 +108,7 @@ def test():
         server("bash", "tests/shared.sh")
         server("bash", "tests/commands.sh")
         client("remote")
+        apart.result()
 
 
 def down():

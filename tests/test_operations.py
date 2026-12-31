@@ -36,6 +36,37 @@ class Operations(unittest.TestCase):
                 self.assertEqual(ops.apply(inventory, []), 0)
             self.assertEqual(run.call_count, 4)
 
+    def test_plan_wants_the_edge_in_dns(self):
+        """A name of a site behind an edge on another server must lead there, not to this server."""
+        inventory = parse("""servers:
+  router: {host: router.test, parts: [edge], address: 10.0.0.1}
+  web1: {host: web1.test, parts: [web], address: 10.0.0.2}
+domains:
+  - {name: live.test, www: false, site: {name: L, repo: a/l}}
+""").narrow("web")
+        hosts = {"router.test": "192.0.2.1", "web1.test": "192.0.2.2"}
+        with (
+            patch.object(ops, "runtime"),
+            patch.object(ops, "SHARED"),
+            patch.object(ops, "output", return_value="192.0.2.2"),
+            patch.object(ops, "request") as request,
+            patch.object(ops, "Path"),
+            patch.object(ops.shutil, "which", return_value="gh"),
+            patch.object(ops.apache, "refuse_parked"),
+            patch("subprocess.run") as run,
+            patch("socket.getaddrinfo", side_effect=lambda name, *_, **__: [(0, 0, 0, "", (hosts[name], 0))]),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            run.return_value.returncode = 0
+            run.return_value.stderr = "successfully authenticated"
+            hosts["live.test"] = "192.0.2.2"
+            with self.assertRaisesRegex(ValueError, "check DNS for live.test: expected router.test"):
+                ops.plan(inventory, inventory.primary("live.test"))
+            request.assert_not_called()
+            hosts["live.test"] = "192.0.2.1"
+            ops.plan(inventory, inventory.primary("live.test"))
+            request.assert_called_once_with("live.test")
+
     def test_missing_site_directory(self):
         inventory = parse("server: {host: server}\ndomains:\n - {name: live.test, site: {name: L, repo: a/l}}")
         with (

@@ -216,6 +216,7 @@ class Status(unittest.TestCase):
         paths = dict(
             APACHE=root,
             RECORD=root / "site-hosting.json",
+            EDGE=root / "conf-enabled/site-hosting-edge.conf",
             PARKING_LOG=root / "parking.log",
             PARK=root / "sites-available/000-parking.conf",
             LINK=root / "sites-available/000-parking.conf",
@@ -241,6 +242,8 @@ class Status(unittest.TestCase):
         config=None,
         pages=None,
         remove_listen=None,
+        address=None,
+        edge=None,
     ):
         options = argparse.Namespace(
             port=port,
@@ -251,6 +254,8 @@ class Status(unittest.TestCase):
             config=config,
             pages=pages,
             remove_listen=remove_listen,
+            address=address,
+            edge=edge,
         )
         self.log = output or io.StringIO()
         with contextlib.redirect_stdout(self.log), patch.object(apache, "stock", lambda path: stock):
@@ -329,6 +334,55 @@ class Status(unittest.TestCase):
             patch.object(apache.subprocess, "run"),
         ):
             return self.status(action="install", **options)
+
+    def test_edge_on_another_server(self):
+        ports, record = apache.PORTS.read_text(), apache.RECORD.read_text()
+        self.assertNotIn("address", record)
+        text = """servers:
+  router: {host: router.test, parts: [edge], address: 192.0.2.1}
+  web1: {host: web1.test, parts: [web], address: 192.0.2.10}
+domains: [{name: a.test}]
+"""
+        inventory = self.root / "sites.yaml"
+        inventory.write_text(text)
+        self.assertEqual(self.status(config=str(inventory)), 1)
+        self.assertEqual(self.install(config=str(inventory)), 0)
+        conf = apache.EDGE.read_text()
+        self.assertIn("\nListen 192.0.2.10:880\n", conf)
+        self.assertIn("in { '192.0.2.1', '192.0.2.10', '127.0.0.1' }", conf)
+        self.assertEqual(apache.PORTS.read_text(), ports)  # loopback stays, for apache test
+        self.assertEqual(self.status(), 0)  # from the record
+        self.assertEqual(self.status(address="192.0.2.10", edge=["192.0.2.1"]), 0)
+        self.assertEqual(self.status(address="192.0.2.10", edge=["192.0.2.2"]), 1)
+
+        # A new port keeps the old one on both addresses until the edge has switched.
+        inventory.write_text(text.replace("192.0.2.10}", "192.0.2.10, port: 8880}"))
+        with self.assertRaisesRegex(ValueError, "the inventory has port 8880"):
+            self.install(config=str(inventory), port=880)
+        self.assertEqual(self.install(config=str(inventory)), 0)
+        self.assertIn("Listen 192.0.2.10:8880\nListen 192.0.2.10:880\n", apache.EDGE.read_text())
+        self.assertEqual(self.install(remove_listen=880), 0)
+        self.assertNotIn(":880\n", apache.EDGE.read_text())
+
+        for options, why in (
+            (dict(address="192.0.2.10"), "needs --edge"),
+            (dict(edge=["192.0.2.1"]), "needs --address"),
+            (dict(address="web1.test", edge=["192.0.2.1"]), "web1.test"),
+            (dict(address="127.0.0.1", edge=["192.0.2.1"]), "takes no --edge"),
+            (dict(config=str(inventory), address="192.0.2.10"), "cannot be used with --config"),
+        ):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, why):
+                self.install(**options)
+        self.assertEqual(self.install(address="127.0.0.1"), 0)
+        self.assertFalse(apache.EDGE.exists())
+        self.assertNotIn("address", apache.RECORD.read_text())
+
+    def test_edge_with_a_wide_listener(self):
+        """Apache can't listen on an address when it has the port on all of them already."""
+        apache.PORTS.write_text("Listen 880\n")
+        self.assertEqual(self.install(address="192.0.2.10", edge=["192.0.2.1"]), 0)
+        self.assertNotIn("Listen", apache.EDGE.read_text())
+        self.assertIn("Require all denied", apache.EDGE.read_text())
 
     def test_named_page_with_operator_vhost(self):
         apache.PARK.write_text("operator vhost")

@@ -17,7 +17,8 @@ the server that has its website: to `apache.url` for its own server, and to `htt
 subdomain can be on another server than its parent domain.
 
 Requests travel to that server as plain HTTP, visitors' passwords and cookies included. So the network between the two must
-be private: a LAN, a provider's private network, or a VPN such as WireGuard.
+be private: a LAN, a provider's private network, or a VPN such as WireGuard. Set up the web server first:
+[An edge on another server](../docs/server-setup.md#an-edge-on-another-server).
 
 ## Compare with the server
 

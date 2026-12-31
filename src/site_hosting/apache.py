@@ -1,7 +1,8 @@
-"""Manage Apache's loopback port, neutral default vhost and status policy."""
+"""Manage Apache's port, neutral default vhost and status policy."""
 
 import hashlib
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -25,6 +26,8 @@ PORTS = APACHE / "ports.conf"
 STATUS = APACHE / "mods-available/status.conf"
 PARKING_LOG = Path("/var/log/apache2/parking.log")
 RECORD = APACHE / "site-hosting.json"
+# Only on a server whose edge is another one: Apache's address for it, and nobody else let in.
+EDGE = APACHE / "conf-enabled/site-hosting-edge.conf"
 LISTENER_PREFIX = "# Added by site-hosting\nListen 127.0.0.1:"
 # What 1.0.0 and 1.1.0 wrote. Only they left no record, so this list is complete. Never update it with a template.
 OLD_PAGE = "<!doctype html><title>Site pending</title><p>Site pending</p>\n"
@@ -84,6 +87,7 @@ def stock(path):
 def listens(port, ports):
     """Every Listen on this port, in the text of ports.conf and in the enabled files."""
     enabled = [*APACHE.glob("conf-enabled/*.conf"), *APACHE.glob("sites-enabled/*")]
+    enabled = [path for path in enabled if path != EDGE]
     texts = [ports, *(path.read_text("utf-8", "replace") for path in enabled if path.is_file())]
     return re.findall(rf"(?im)^\s*Listen\s+((?:\S+:)?{port})(?:\s|$)", "\n".join(texts))
 
@@ -93,16 +97,26 @@ class Record:
     port: int
     hashes: dict[str, str] = field(default_factory=dict)
     parking: dict[str, str] = field(default_factory=dict)
+    address: str | None = None  # where the edges on other servers reach Apache
+    edges: list[str] = field(default_factory=list)
 
     def save(self):
-        write_whole(RECORD, (json.dumps(vars(self), sort_keys=True, indent=2) + "\n").encode())
+        data = vars(self).copy()
+        if not self.address:  # as releases before 1.5.0 read it
+            del data["address"], data["edges"]
+        write_whole(RECORD, (json.dumps(data, sort_keys=True, indent=2) + "\n").encode())
 
 
 def read_record():
     try:
         data = json.loads(RECORD.read_bytes())
-        if not isinstance(data, dict) or set(data) != {"port", "hashes", "parking"}:
+        if not isinstance(data, dict):
             return None
+        address, edges = data.pop("address", None), data.pop("edges", [])
+        if set(data) != {"port", "hashes", "parking"} or not isinstance(edges, list):
+            return None
+        for each in [*([address] if address else []), *edges]:
+            ipaddress.IPv4Address(each)
         port, hashes = data["port"], data["hashes"]
         if type(port) is not int or not 1 <= port <= 65535 or not isinstance(hashes, dict):
             return None
@@ -115,7 +129,7 @@ def read_record():
         ):
             return None
         if all(isinstance(h, str) and re.fullmatch("[0-9a-f]{64}", h) for h in hashes.values()):
-            return Record(port, hashes, parking)
+            return Record(port, hashes, parking, address, edges)
     except (FileNotFoundError, ValueError):
         pass
     return None
@@ -202,7 +216,7 @@ def parking_choices(options, previous):
         return previous
     if options.page:
         raise ValueError("--page cannot be used with --config. Use --pages DIR")
-    parking = load(options.config).narrow("web", getattr(options, "server_name", None)).parking()
+    parking = options.inventory.parking()
     if parking and not options.pages:
         raise ValueError("parking pages need --pages DIR with a NAME.html for each choice")
     return parking
@@ -230,7 +244,28 @@ def old_listeners(port, ports):
     return [int(old) for old in marked if int(old) != port]
 
 
-def settings(port, parking, remove_listen=None):
+def edge_config(port, ports, address, edges):
+    """Let the edges on other servers in, and no other machine.
+
+    An If section comes after every other one, so no site can open itself to others, and for the edges each site's own
+    rules stay as they are. Require ip wouldn't do: it sees the visitor's address, which mod_remoteip puts there."""
+    lines = []
+    for each in [port, *old_listeners(port, ports)]:
+        if not {str(each), *(f"{host}:{each}" for host in ("*", "0.0.0.0", "[::]", address))} & {
+            *listens(each, ports)
+        }:
+            lines.append(f"Listen {address}:{each}\n")
+    allowed = ", ".join(f"'{each}'" for each in dict.fromkeys([*edges, address, "127.0.0.1"]))
+    return f"""# Written by site-hosting apache install, for the edge on another server.
+{"".join(lines)}# static-site.conf takes the visitor's address from these.
+Define SITE_HOSTING_EDGES "{" ".join(edges)}"
+<If "! %{{CONN_REMOTE_ADDR}} in {{ {allowed} }}">
+    Require all denied
+</If>
+"""
+
+
+def settings(port, parking, remove_listen=None, address=None, edges=()):
     ports = PORTS.read_text()
     ports = re.sub(r"(?im)^([ \t]*Listen[ \t]+(?:\S+:)?80(?:[ \t]+http)?[ \t]*)$", r"# \1", ports)
     if remove_listen is not None:
@@ -247,6 +282,7 @@ def settings(port, parking, remove_listen=None):
     return {
         PARK: parking_config([port, *old_listeners(port, ports)], parking or {}),
         PORTS: ports,
+        EDGE: edge_config(port, ports, address, edges) if address else None,
         STATUS: "# Keep mod_status available without a public handler.\nExtendedStatus On\n",
         PAGE.with_name("robots.txt"): "User-agent: *\nDisallow: /\n",
     }
@@ -316,11 +352,37 @@ def replacing(options, *paths):
             args += ["--as", options.server_name]
         if options.pages:
             args += ["--pages", str(options.pages)]
+    elif options.address:
+        args += ["--address", options.address, *(["--edge", *options.edge] if options.edge else [])]
     if options.page and (PAGE in paths or PARK in paths):
         args += ["--page", str(options.page)]
     # Repeat the names given: a kept vhost and a kept page can only be replaced together.
     args += ["--reinstall", *dict.fromkeys([*(options.reinstall or ()), *(path.name for path in paths)])]
     return "sudo site-hosting apache install " + shlex.join(args)
+
+
+def access(options, record):
+    """Apache's address for the edges on other servers, and theirs: from the inventory, the options or the record."""
+    if options.inventory:
+        if options.address or options.edge:
+            raise ValueError("--address and --edge cannot be used with --config, which has them")
+        listen, edges = options.inventory.listen(next(iter(options.inventory.servers))), options.inventory.edges()
+        if listen and not edges:
+            raise ValueError("no server with edge has an address in the inventory, so Apache would let nobody in")
+        return (listen[0], edges) if listen else (None, [])
+    if not options.address:
+        if options.edge:
+            raise ValueError("--edge needs --address")
+        return (record.address, record.edges) if record else (None, [])
+    if options.address == "127.0.0.1":
+        if options.edge:
+            raise ValueError("--address 127.0.0.1 is for an edge on this server, so it takes no --edge")
+        return None, []
+    for each in (options.address, *(options.edge or ())):
+        ipaddress.IPv4Address(each)
+    if not options.edge:
+        raise ValueError("--address needs --edge with the address of each edge")
+    return options.address, sorted(options.edge)
 
 
 def install(options, record=None):
@@ -329,8 +391,9 @@ def install(options, record=None):
     if options.remove_listen is not None:
         if not record or record.port != options.port or options.remove_listen == options.port:
             raise ValueError("--remove-listen needs a valid record and cannot change or remove the installed port")
-    desired = settings(options.port, parking, options.remove_listen)
-    proposed = Record(options.port, record.hashes.copy() if record else {}, parking)
+    address, edges = access(options, record)
+    desired = settings(options.port, parking, options.remove_listen, address, edges)
+    proposed = Record(options.port, record.hashes.copy() if record else {}, parking, address, edges)
     selected = options.reinstall or ()
     replace_all = options.reinstall == []  # bare --reinstall
     changed = {}
@@ -356,6 +419,9 @@ def install(options, record=None):
     for path, text in targets():
         is_page = path not in desired
         if custom_vhost and path == PAGE.with_name("robots.txt") and path.name not in selected:
+            continue
+        if path == EDGE and keep_port:
+            proposed.address, proposed.edges = (record.address, record.edges) if record else (None, [])
             continue
         if path == PORTS and keep_port:
             if PORTS.read_text() != text:
@@ -470,7 +536,11 @@ def apply_changes(options, changed, link, converted, record):
             if reload:
                 restarted = True
                 subprocess.run(
-                    ["systemctl", "restart" if options.restart or PORTS in changed else "reload", "apache2"],
+                    [
+                        "systemctl",
+                        "restart" if options.restart or {PORTS, EDGE} & changed.keys() else "reload",
+                        "apache2",
+                    ],
                     check=True,
                 )
             if record:
@@ -580,7 +650,10 @@ def test(options):
     for name in sorted(listed(output, options.port) - hosts.keys()):
         if not name.endswith(".invalid"):
             print(f"Warning: Apache has a vhost for {name}, which is not in the inventory")
-    for address, port in listeners(output):
+    endpoints = listeners(output)
+    if getattr(options, "address", None):
+        endpoints.append((options.address, options.port))
+    for address, port in endpoints:
         try:
             with socket.create_connection((address, port), timeout=2):
                 pass
@@ -593,6 +666,18 @@ def test(options):
 
 def manage(options):
     record = read_record()
+    options.inventory = None
+    if options.action == "test":
+        options.address = record.address if record else None
+    elif options.config is not None:
+        options.inventory = load(options.config).narrow("web", getattr(options, "server_name", None))
+        listen = options.inventory.listen(next(iter(options.inventory.servers)))
+        if listen and options.port not in (None, listen[1]):
+            raise ValueError(
+                f"--port {options.port}: the inventory has port {listen[1]}, where the edge sends requests"
+            )
+        if listen:
+            options.port = listen[1]
     if options.port is None:
         if not record and PARK.is_file() and any(p != 880 for p in vhost_ports(PARK.read_text("utf-8"))):
             raise ValueError(f"{PARK} uses a non-default port and no valid record exists. Pass --port explicitly")

@@ -131,7 +131,8 @@ relays:
 
 - An address record names a server, since the package doesn't know public addresses. `A` stands for `AAAA` too, where the
   server has IPv6. In an inventory with a single `server`, its name is `server`.
-- `from` is `any`, or `edge` for a port that only the edge's server needs to reach.
+- `from` is `any`, or `edge` for a port that only the edge's server needs to reach. Apache on a server without an edge
+  refuses everyone else too.
 - Port 22 stands for the server's SSH port, which GitHub uses to deploy sites.
 - The DKIM and return-path records come from the relay, which makes them up. `mail check` reads them from its API and
   shows them; without an API the operator copies them.
