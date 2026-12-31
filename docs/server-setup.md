@@ -63,7 +63,8 @@ Loopback stays open for `apache test`.
 - Any other machine gets 403, whatever a site's vhost allows. For the edge, the sites' own rules stay as they are. A vhost
   that only redirects still answers with its redirect.
 - Open the port in the firewall for the edge alone, as `site-hosting needs` lists it: that also stops the
-  connection itself. Keep the port below 1024, and in the vhosts (`<VirtualHost *:880>`).
+  connection itself. Keep the port below 1024. A site that `add` creates gets it in its
+  vhosts (`<VirtualHost *:880>`); change it yourself in the vhosts of sites that exist already.
 - Apache takes the visitor's address from the edges alone. That is in the [shared settings](#shared-settings), so install
   them again after an update from a release before 1.5.0: `site-hosting apply-conf --shared`.
 - The address must exist when Apache starts, or Apache doesn't start. If it belongs to a VPN, order the services: for

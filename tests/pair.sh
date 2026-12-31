@@ -13,7 +13,7 @@ web-setup)
   cat > "$inventory" <<END
 servers:
   router: {host: router, parts: [edge], address: $(address router)}
-  web1: {host: web1, parts: [web], address: $(address web1)}
+  web1: {host: web1, parts: [web], address: $(address web1), port: 888}
 domains:
   - name: $site
     site: {name: Apart, repo: test/apart}
@@ -33,18 +33,26 @@ END
   ;;
 edge)
   python3 edge/deploy.py --sites "$inventory" --config tests/edge.yaml --render-only /edge
-  grep -F "url: \"http://$(address web1):880\"" /edge/dynamic/routes.yml
+  grep -F "url: \"http://$(address web1):888\"" /edge/dynamic/routes.yml
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 45 -subj "/CN=$site" \
     -addext "subjectAltName=DNS:$site,DNS:www.$site,DNS:parked.test" -keyout /edge/test.key -out /edge/test.crt
   cp /edge/test.crt /pair/ca.pem
   printf 'tls:\n  certificates:\n    - {certFile: /edge/test.crt, keyFile: /edge/test.key}\n' > /edge/dynamic/test.yml
   ;;
 deploy)
-  python3 examples/starter/new-site.py /apart --domain "$site"
+  export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.test GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.test
+  # As site-hosting add makes it, with the port of the inventory.
+  PYTHONPATH=src python3 - "$inventory" "$site" <<'END'
+import sys
+from pathlib import Path
+from site_hosting import operations
+from site_hosting.sites import load
+operations.confirm = lambda question: None
+inventory = load(sys.argv[1]).narrow("web")
+operations.starter(inventory, inventory.domains[sys.argv[2]], Path("/apart"), None)
+END
   cd /apart
-  git init -q -b main
-  git -c user.name=Test -c user.email=test@example.test add .
-  git -c user.name=Test -c user.email=test@example.test commit -qm Initial
+  [[ $(grep -c '^<VirtualHost \*:888>$' "$site.conf") == 2 ]]
   # GitHub reaches the web server by SSH, though the edge answers for the domain.
   export SSH_HOST=web1 SSH_USER=deploy-apart-test DEPLOY_PATH=/var/www/$site SOURCE_DIR=. VHOST_CONF=$site.conf
   export GITHUB_OUTPUT=/tmp/pair-outputs GITHUB_STEP_SUMMARY=/tmp/pair-summary EXTRA_EXCLUDE='' STAMP_FILE=DEPLOY.json
@@ -68,7 +76,7 @@ third)
   [[ $(get --cacert /pair/ca.pem https://parked.test/) == 200 ]]
   # Past the edge: every name is refused, and a forged address isn't believed.
   for name in "www.$site" parked.test unknown.test; do
-    [[ $(get -H "Host: $name" -H 'X-Forwarded-For: 203.0.113.9' "http://web1:880/?direct") == 403 ]]
+    [[ $(get -H "Host: $name" -H 'X-Forwarded-For: 203.0.113.9' "http://web1:888/?direct") == 403 ]]
   done
   echo "Apache refused the third machine"
   ;;
@@ -81,7 +89,7 @@ web-log)
   # Back to an edge on this server.
   bin/site-hosting apache install --address 127.0.0.1
   sleep 1
-  if curl -s -o /dev/null "http://$(address web1):880/"; then exit 1; fi
-  [[ $(get -H "Host: www.$site" http://127.0.0.1:880/) == 200 ]]
+  if curl -s -o /dev/null "http://$(address web1):888/"; then exit 1; fi
+  [[ $(get -H "Host: www.$site" http://127.0.0.1:888/) == 200 ]]
   ;;
 esac

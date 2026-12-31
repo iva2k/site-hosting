@@ -15,7 +15,7 @@ The steps of AGENTS.md "Adding a site", for `{{canonical}}`. Until Apache knows 
 
 * [ ] 002 | P1 | [HUMAN] Add the deploy secrets in GitHub. #### Settings → Environments → `production`: `SSH_HOST`, `SSH_USER`, `SSH_KEY`, `SSH_KNOWN_HOSTS` from [#001]'s output, and `SSH_PORT` only if not 22. The key goes into `SSH_KEY` and nowhere else. | 001
 
-* [ ] 003 | P1 | [OPS] Deploy and install the vhost conf. #### Run Actions → Deploy → Run workflow; it warns that the conf isn't applied. The user runs `sudo /opt/site-hosting/scripts/site-apply-conf.sh {{domain}}` on the server. Then check every name there: `for h in {{names}}; do printf '%-28s ' $h; curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' -H "Host: $h" http://127.0.0.1:880/; done` gives 200 for `{{canonical}}` and `301 https://{{canonical}}/` for every other name. | 002
+* [ ] 003 | P1 | [OPS] Deploy and install the vhost conf. #### Run Actions → Deploy → Run workflow; it warns that the conf isn't applied. The user runs `sudo /opt/site-hosting/scripts/site-apply-conf.sh {{domain}}` on the server. Then check every name there: `for h in {{names}}; do printf '%-28s ' $h; curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' -H "Host: $h" http://127.0.0.1:{{port}}/; done` gives 200 for `{{canonical}}` and `301 https://{{canonical}}/` for every other name. | 002
 
 * [ ] 004 | P1 | [OPS] Point DNS at the server and route the names at the edge. #### As AGENTS.md "This server" says, for {{names}}. Wait until `nslookup {{canonical}} 1.1.1.1` returns the server's address before the edge asks for a certificate: Let's Encrypt limits retries after failures. | 003
 

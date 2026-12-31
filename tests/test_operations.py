@@ -1,6 +1,10 @@
 import contextlib
 import io
 import os
+import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -66,6 +70,33 @@ domains:
             hosts["live.test"] = "192.0.2.1"
             ops.plan(inventory, inventory.primary("live.test"))
             request.assert_called_once_with("live.test")
+
+    def test_starter_port(self):
+        """The vhosts of a new site answer on the port where the edge asks."""
+        text = "servers:\n  router: {host: r.test, parts: [edge], address: 10.0.0.1}\n  web1: {host: w.test, parts: [web]WHERE}\n"
+        text += "domains: [{name: live.test, site: {name: L, repo: a/l}}]"
+        one = "server: {host: server}\ndomains: [{name: live.test, site: {name: L, repo: a/l}}]"
+        for inventory, port in (
+            (text.replace("WHERE", ", address: 10.0.0.2, port: 888"), 888),
+            (text.replace("WHERE", ", address: 10.0.0.2"), 880),
+            (text.replace("WHERE", ""), 880),
+            (one, 880),
+        ):
+            with self.subTest(inventory), tempfile.TemporaryDirectory() as tmp:
+                parsed = parse(inventory).narrow("web")
+
+                def run(*args):
+                    if args[0] == sys.executable:
+                        subprocess.run(args, check=True, stdout=subprocess.DEVNULL)
+
+                with patch.object(ops, "run", run), patch.object(ops, "confirm"):
+                    ops.starter(parsed, parsed.primary("live.test"), Path(tmp), None)
+                conf = (Path(tmp) / "live.test.conf").read_text("utf-8")
+                self.assertEqual(conf.count(f"<VirtualHost *:{port}>"), 2)
+                for name in ("live.test.conf", "README.md"):
+                    self.assertEqual(
+                        set(re.findall(r":(88\d)", (Path(tmp) / name).read_text("utf-8"))), {str(port)}
+                    )
 
     def test_missing_site_directory(self):
         inventory = parse("server: {host: server}\ndomains:\n - {name: live.test, site: {name: L, repo: a/l}}")

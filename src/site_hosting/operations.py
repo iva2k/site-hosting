@@ -188,6 +188,7 @@ def session():
 
 
 def starter(inventory, d, folder, notes):
+    listen = inventory.listen(next(iter(inventory.servers)))
     args = [
         sys.executable,
         resource("examples/starter/new-site.py"),
@@ -201,6 +202,7 @@ def starter(inventory, d, folder, notes):
         "--canonical",
         d.site["canonical"],
         "--no-launch-tasks",
+        *(["--port", str(listen[1])] if listen else []),
     ]
     for item in inventory.group(d):
         if item != d:
