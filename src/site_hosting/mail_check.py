@@ -193,13 +193,20 @@ def follow(address: str, mailboxes: set[str], aliases: dict[str, list[str]]) -> 
     return way
 
 
-def looping(mailboxes: set[str], aliases: dict[str, list[str]]) -> set[str]:
-    """The aliases whose mail would come back to them or to one on its way. A catch-all stands for an address without a line."""
-    return {
-        name
-        for name in aliases
-        if follow(("unassigned" + name) if name.startswith("@") else name, mailboxes, aliases).circle
-    }
+def looping(mailboxes: set[str], aliases: dict[str, list[str]], failing: bool = False) -> set[str]:
+    """The addresses whose mail would come back to them or to one on its way; ``failing``: only where Postfix gives up.
+
+    Any loop shows from one of these: each line's own address, the same with a tag that has no line, which goes on to
+    every target, and an address that only the catch-all takes."""
+    tag = "anything"
+    while any(f"+{tag}@" in name for name in aliases):
+        tag += "-else"
+    starts = set()
+    for name in aliases:
+        user, _, domain = name.rpartition("@")
+        starts |= {name, f"{user.partition('+')[0]}+{tag}@{domain}"} if user else {tag + name}
+    ways = {start: follow(start, mailboxes, aliases) for start in starts}
+    return {start for start, way in ways.items() if (way.fails if failing else way.circle)}
 
 
 def _receiving(domain: Domain, live: Live, report: Report) -> None:

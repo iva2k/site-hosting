@@ -487,6 +487,7 @@ class Check(unittest.TestCase):
                 self.subTest(word),
                 patch.object(mail_hub, "installed", return_value=mail_hub.Record("/x", "ops@elsewhere.test", {})),
                 patch.object(mail_hub, "aliases", side_effect=lambda _: {k: list(v) for k, v in lines.items()}),
+                patch.object(mail_hub, "mailboxes", return_value=["alerts@shop.test"]),
                 patch.object(mail_hub, "setup") as setup,
             ):
                 self.assertEqual(run("reader@shop.test"), 0)
@@ -525,29 +526,54 @@ class Check(unittest.TestCase):
         around = {"x@a.test": ["y@a.test"], "y@a.test": ["x@a.test", "third@a.test"]}
         self.assertEqual(follow("x@a.test", **around), "loop")
 
-        def add(alias, address, lines):
+        def change(alias, address, lines, do="add"):
             with (
                 patch.object(mail_hub, "installed", return_value=mail_hub.Record("/x", "ops@elsewhere.test", {})),
                 patch.object(mail_hub, "mailboxes", return_value=sorted(boxes)),
                 patch.object(mail_hub, "aliases", return_value={k: list(v) for k, v in {**own, **lines}.items()}),
                 patch.object(mail_hub, "add_copy") as copied,
                 patch.object(mail_hub, "setup") as setup,
+                patch.object(mail_hub, "confirm"),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 try:
-                    mail_hub.alias(argparse.Namespace(do="add", alias=alias, address=address))
+                    if do == "delete mailbox":
+                        mail_hub.delete_mailbox("/x", alias, False)
+                    else:
+                        mail_hub.alias(argparse.Namespace(do=do, alias=alias, address=address))
                 except ValueError as error:
                     self.assertFalse(copied.called or setup.called)
                     return str(error)
                 return copied.called + setup.called
 
-        self.assertRegex(add("reader@a.test", "alerts+tag@a.test", copy), "mail to alerts@a.test, .*loop")
-        self.assertEqual(add("reader@a.test", "alerts+tag@a.test", {**copy, **explicit}), 1)
+        self.assertRegex(
+            change("reader@a.test", "alerts+tag@a.test", copy), "mail to alerts\\+anything@a.test, .*loop"
+        )
+        # The line of alerts+tag doesn't take alerts+other, whose copy comes back with one more tag each time.
+        self.assertEqual(follow("alerts+other@a.test", **copy, **tagged, **explicit), "loop")
+        self.assertRegex(
+            change("reader@a.test", "alerts+tag@a.test", {**copy, **explicit}),
+            "mail to alerts\\+anything@a.test, reader\\+anything@a.test would",
+        )
+        self.assertEqual(change("reader@a.test", "alerts+tag@a.test", explicit), 1)  # alerts has no copy: safe
+        self.assertEqual(change("alerts+tag@a.test", "third@a.test", copy), 1)
+        # From before this check: the tagged line keeps plain mail out of the loop, so the copy has to go first.
+        three = {**copy, **tagged, **explicit}
+        self.assertRegex(
+            change("alerts+tag@a.test", "third@a.test", three, "delete"),
+            "mail to alerts@a.test, reader@a.test would",
+        )
+        self.assertEqual(change("reader@a.test", "alerts+tag@a.test", three, "delete"), 1)
+        self.assertEqual(change("alerts+tag@a.test", "third@a.test", {**copy, **explicit}, "delete"), 1)
+        # Without its mailbox, the tagged address falls to the catch-all.
+        falls = {"info@a.test": ["alerts+tag@a.test"], "@a.test": ["info@a.test"]}
+        self.assertRegex(change("alerts@a.test", None, falls, "delete mailbox"), "loop")
+        self.assertEqual(change("reader@a.test", None, falls, "delete mailbox"), 1)
         open_end = {**catch_all, "alerts@a.test": ["alerts@a.test", "nobody@a.test"]}
-        self.assertRegex(add("@a.test", "alerts@a.test", open_end), "loop")
-        self.assertEqual(add("@a.test", "reader@a.test", open_end), 1)
+        self.assertRegex(change("@a.test", "alerts@a.test", open_end), "loop")
+        self.assertEqual(change("@a.test", "reader@a.test", open_end), 1)
         # A loop that was there before doesn't stop an alias that has nothing to do with it.
-        self.assertEqual(add("info@a.test", "third@a.test", closed), 1)
+        self.assertEqual(change("info@a.test", "third@a.test", closed), 1)
 
     def test_check_sees_a_copy(self):
         own = "mail@shop.test mail@shop.test"

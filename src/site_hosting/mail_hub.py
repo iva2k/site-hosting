@@ -584,6 +584,24 @@ def add_mailbox(directory: str, address: str, catch_all: bool | None) -> None:
     print(f"Mail to other addresses {domain}: " + (f"goes to {', '.join(current)}" if current else "is refused"))
 
 
+def lowered(lines: dict[str, list[str]]) -> dict[str, list[str]]:
+    return {name: [target.lower() for target in targets] for name, targets in lines.items()}
+
+
+def refuse_failing(directory: str, before: dict, after: dict, gone: str | None = None) -> None:
+    """Stop a removal after which mail would loop that doesn't now: an address without its line falls to another one."""
+    boxes = set(mailboxes(directory))
+    after = {name: targets for name, targets in after.items() if targets}
+    loops = mail_check.looping(boxes - {gone}, after, failing=True) - mail_check.looping(
+        boxes, before, failing=True
+    )
+    if loops:
+        raise ValueError(
+            f"without it, mail to {', '.join(sorted(loops))} would go round in a loop. "
+            "First delete the alias or the copy that leads back (mail alias list)"
+        )
+
+
 def delete_mailbox(directory: str, address: str, delete_mail: bool) -> None:
     if address not in mailboxes(directory):
         raise ValueError(f"no mailbox {address}")
@@ -591,6 +609,9 @@ def delete_mailbox(directory: str, address: str, delete_mail: bool) -> None:
     existing = aliases(directory)
     ends = existing.get(domain) == [address]
     copies = [target for target in existing.get(address, []) if target != address]
+    lines = lowered(existing)
+    after = {name: [to for to in targets if to != address] for name, targets in lines.items() if name != address}
+    refuse_failing(directory, lines, after, gone=address)
     print(f"This removes the login {address} and takes it out of every alias.")
     if ends:
         print(f"It is the catch-all of {domain}, so mail to other addresses there will be refused.")
@@ -653,9 +674,9 @@ def alias(options) -> int:
             raise ValueError(f"{target}: the hub can't forward mail outside its domains")
         if target in current:
             raise ValueError(f"{name} goes to {target} already")
-        before = {key: [old.lower() for old in targets] for key, targets in existing.items()}
-        after = {**before, name: [*(before.get(name) or ([name] if name in boxes else [])), target]}
-        loops = mail_check.looping(boxes, after) - mail_check.looping(boxes, before)
+        lines = lowered(existing)
+        after = {**lines, name: [*(lines.get(name) or ([name] if name in boxes else [])), target]}
+        loops = mail_check.looping(boxes, after) - mail_check.looping(boxes, lines)
         if loops:
             raise ValueError(f"mail to {', '.join(sorted(loops))} would go round in a loop")
         if name in boxes:
@@ -670,6 +691,8 @@ def alias(options) -> int:
             raise ValueError(f"{name} doesn't go to {target}")
         if name == target:
             raise ValueError(f"{name} is a mailbox, and this line keeps its mail out of a catch-all")
+        lines = lowered(existing)
+        refuse_failing(directory, lines, {**lines, name: [old for old in lines[name] if old != target]})
         setup(directory, "alias", "del", name, target)
         current.remove(target)
     print(name, "->", ", ".join(current) or "nothing")

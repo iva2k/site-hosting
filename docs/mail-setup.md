@@ -161,6 +161,8 @@ sudo site-hosting mail alias list
 - **A copy of a mailbox's mail:** when the alias is a mailbox, it keeps its mail and the other one gets a copy. Use it for
   a mailbox that only a program logs in to, so that someone reads the bounces. `mail alias delete` (or `del`) ends the copies, and
   so does deleting either mailbox. An alias that would lead back to itself is refused.
+  That counts tags too: mail to `server+tag@` goes to a line of its own if there is one, else to the targets of
+  `server@` with the tag added. A deletion that would open such a loop is refused as well.
 - A login sends only as its own address and its aliases, not as every address of the catch-all. A mailbox that gets
   copies counts as an alias here: its login can also send as the mailbox that it gets them from.
 
