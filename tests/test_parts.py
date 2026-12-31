@@ -155,6 +155,31 @@ domains:
         wanted = {"a.test": "apache", "sub.a.test": "web-w", "b.test": "web-w-over-1", "c.test": "web-w-over-1-2"}
         self.assertEqual(served, wanted)
 
+    def test_default_domain(self):
+        """Unknown hosts follow the default domain to its server."""
+        text = """servers:
+  router: {host: router.test, parts: [edge], address: 192.0.2.1}
+  web1: {host: web1.test, parts: [web], address: 192.0.2.10}
+  web2: {host: web2.test, parts: [web], address: 192.0.2.20}
+domains:
+  - {name: a.test, web: web1, tls_mode: dns-01-wildcard, dns_provider: cloudflare}
+  - {name: www.b.test, web: web2, www: false}
+  - {name: b.test, web: web1, www: false}
+  - {name: sub.a.test, web: web2}
+"""
+        for default, service, resolver in (
+            ("a.test", "web-web1", "le-dns-cloudflare"),
+            ("www.a.test", "web-web1", "le-dns-cloudflare"),
+            ("WWW.a.test", "web-web1", "le-dns-cloudflare"),
+            ("www.b.test", "web-web2", "le-http"),  # b.test's router matches it too
+            ("x.sub.a.test", "web-web2", "le-http"),
+            ("else.test", "apache", "le-http"),
+        ):
+            with self.subTest(default):
+                router = yaml.safe_load(self.routes(text, "router", default))["http"]["routers"]["apache-default"]
+                self.assertEqual((router["service"], router["tls"]["certResolver"]), (service, resolver))
+        self.assertNotIn("apache-default:", self.routes(text, "router", ""))
+
     def test_default_domain_that_moved(self):
         text = """servers:
   both: {host: both.test, parts: [edge, web], address: 192.0.2.1}

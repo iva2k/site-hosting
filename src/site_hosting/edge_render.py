@@ -376,6 +376,20 @@ def router_priority(entry: dict, entries: list[dict]) -> int:
     return 2 + (len(above) if any(service_name(other) != service_name(entry) for other in above) else 0)
 
 
+def domain_of(host: str, entries: list[dict]) -> dict | None:
+    """The domain that a host name belongs to: the domain itself, else one that lists the name, else the nearest one
+    above it, whose router matches the name."""
+    host = host.lower()
+    for entry in entries:
+        if entry["main"] == host:
+            return entry
+    for entry in entries:
+        if host in (entry.get("sans") or []):
+            return entry
+    above = [entry for entry in entries if host.endswith("." + entry["main"])]
+    return max(above, key=lambda entry: len(entry["main"]), default=None)
+
+
 def build_apache_fallback(
     default_domain: str | None, default_resolver: str, service: str = "apache"
 ) -> tuple[str, str]:
@@ -742,13 +756,10 @@ def render_routes(
     # provisioned just for the default-domain pin.
     fallback_resolver = resolver_name(default_tls_mode, default_dns_provider)
     fallback_service = "apache"
-    if apache_default_domain:
-        for entry in apache_domains_struct:
-            if entry["main"] == apache_default_domain:
-                tm, dp = effective_tls_for_entry(entry, default_tls_mode, default_dns_provider)
-                fallback_resolver = resolver_name(tm, dp)
-                fallback_service = service_name(entry)
-                break
+    entry = domain_of(apache_default_domain or "", apache_domains_struct)
+    if entry:
+        fallback_resolver = resolver_name(*effective_tls_for_entry(entry, default_tls_mode, default_dns_provider))
+        fallback_service = service_name(entry)
 
     fb_router, fb_mw = build_apache_fallback(apache_default_domain, fallback_resolver, fallback_service)
 
