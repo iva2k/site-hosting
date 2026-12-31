@@ -69,6 +69,10 @@ def stores(name):
                 found[file] = (member, json.loads(text) if text.strip() else {})
     return found
 
+def state(traefik, files, keys):
+    # All that decides which certificates are in use: the routes, Traefik's settings and every certificate.
+    return digest([files, traefik["Args"], keys])
+
 def certificates(found):
     for file, (_, content) in sorted(found.items()):
         for resolver, body in content.items():
@@ -88,7 +92,8 @@ for key, item in certificates(stores(traefik["Id"])):
     dates = subprocess.run(["openssl", "x509", "-noout", "-dates"], input=base64.b64decode(item["certificate"]),
                            stdout=subprocess.PIPE, check=True).stdout.decode()
     found.append({"key": key, **dict(line.split("=", 1) for line in dates.splitlines())})
-print(json.dumps({"files": files, "routes": digest(files), "args": traefik["Args"], "certificates": found}))
+mark = state(traefik, files, [each["key"] for each in found])
+print(json.dumps({"files": files, "state": mark, "args": traefik["Args"], "certificates": found}))
 """
 )
 
@@ -103,8 +108,9 @@ signal.signal(signal.SIGHUP, signal.SIG_IGN)  # a lost connection must not leave
 def current():
     found = stores(name)
     keys = [key for key, _ in certificates(found)]
-    if digest(routes()) != wanted["routes"] or any(key not in keys for key in wanted["remove"]):
-        raise SystemExit("The routes or the certificates have changed since the list was made. Nothing was removed: run it again.")
+    if state(container(), routes(), keys) != wanted["state"]:
+        raise SystemExit("The routes, Traefik's settings or the certificates have changed since the list was made. "
+                         "Nothing was removed: run it again.")
     return found
 
 def put(entries):
@@ -450,7 +456,7 @@ def main(argv: list[str]) -> int:
         "Traefik stops for the removal, so every site is down for some seconds."
     )
     confirm(f"Remove {'this certificate' if len(unused) == 1 else f'these {len(unused)} certificates'}?")
-    order = {"routes": found["routes"], "remove": [item.key for item, _ in unused]}
+    order = {"state": found["state"], "remove": [item.key for item, _ in unused]}
     try:
         print(remote(command, PRUNE, directory, json.dumps(order)), end="")
     except ValueError as error:

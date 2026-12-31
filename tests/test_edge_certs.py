@@ -1,7 +1,12 @@
 import io
 import json
+import os
+import subprocess
+import tarfile
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from site_hosting import edge_certs
@@ -34,7 +39,7 @@ def item(names, resolver="le-http", days=60):
 
 def found(*certificates, routes=ROUTES, args=FLAGS, **files):
     files = {"dynamic/routes.yml": routes, **{f"dynamic/{name}.yml": text for name, text in files.items()}}
-    return {"files": files, "routes": "digest", "args": args, "certificates": list(certificates)}
+    return {"files": files, "state": "digest", "args": args, "certificates": list(certificates)}
 
 
 def unused(*certificates, **options):
@@ -179,7 +184,7 @@ class Certs(unittest.TestCase):
         self.assertNotIn("www.a.test", log)
         self.assertEqual(calls[1][2][0], "/edge")
         order = json.loads(calls[1][2][1])
-        self.assertEqual(order, {"routes": "digest", "remove": [item("gone.test")["key"]]})
+        self.assertEqual(order, {"state": "digest", "remove": [item("gone.test")["key"]]})
         for answer, why in (("n", "declined"), ("", "declined"), (None, "a terminal is required for this step")):
             code, log, calls = self.command("prune", answer=answer)
             self.assertEqual((code, len(calls)), (why, 1))
@@ -195,6 +200,132 @@ class Certs(unittest.TestCase):
             self.assertEqual(json.loads(calls[1][2][1])["remove"], [each["key"] for each in wanted])
         code, log, calls = self.command("prune", certificates=[item("a.test www.a.test")])
         self.assertEqual((code, len(calls)), (0, 1))
+
+
+class Server:
+    """Docker with one Traefik, for the scripts that run on the server."""
+
+    def __init__(self, stores):
+        self.stores, self.args, self.running = stores, FLAGS, True
+        self.calls, self.at_stop = [], lambda: None
+
+    def run(self, command, input=None, **_):
+        words = command[1:]
+        out = b""
+        if command[0] == "openssl":
+            out = b"notBefore=Dec 16 08:00:00 2026 GMT\nnotAfter=Mar 16 08:00:00 2027 GMT\n"
+        elif words[:2] == ["compose", "ps"]:
+            out = b"traefik-1\n"
+        elif words[0] == "inspect":
+            state = {"Running": self.running}
+            out = json.dumps([{"Id": "traefik-1", "Args": self.args, "State": state, "RestartCount": 0}]).encode()
+        elif words[:2] == ["cp", "traefik-1:/letsencrypt/."]:
+            data = io.BytesIO()
+            with tarfile.open(fileobj=data, mode="w") as tar:
+                for name, content in self.stores.items():
+                    info = tarfile.TarInfo("./" + name)
+                    info.size = len(json.dumps(content))
+                    tar.addfile(info, io.BytesIO(json.dumps(content).encode()))
+            out = data.getvalue()
+        else:
+            self.calls.append(words[1])
+            if words[1] == "-":
+                assert not self.running
+                with tarfile.open(fileobj=io.BytesIO(input)) as tar:
+                    for info in tar:
+                        self.stores[info.name] = json.loads(tar.extractfile(info).read())
+            else:
+                self.running = words[1] == "start"
+                if words[1] == "stop":
+                    self.at_stop()
+        return subprocess.CompletedProcess(command, 0, out)
+
+
+class OnTheServer(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        (Path(self.root) / "dynamic").mkdir()
+        (Path(self.root) / "dynamic/routes.yml").write_text(ROUTES)
+
+        def store(resolver, *names):
+            made = [{"domain": {"main": n}, "certificate": "bm90IG9uZQ==", "key": "hidden"} for n in names]
+            return {f"acme-{resolver}.json": {resolver: {"Account": None, "Certificates": made}}}
+
+        self.server = Server({**store("le-http", "a.test", "w.test"), **store("le-dns", "*.w.test", "w.test")})
+
+    def script(self, script, *args):
+        log = io.StringIO()
+        with (
+            patch("subprocess.run", self.server.run),
+            patch("sys.argv", ["-c", self.root, *args]),
+            patch("signal.signal"),
+            patch("signal.SIGHUP", 1, create=True),
+            patch("time.sleep"),
+            redirect_stdout(log),
+        ):
+            try:
+                exec(compile(script, "script", "exec"), {"__name__": "__main__"})
+            except SystemExit as stop:
+                return stop.code, log.getvalue()
+            finally:
+                os.chdir(Path(__file__).parent)
+        return 0, log.getvalue()
+
+    def order(self):
+        read = json.loads(self.script(edge_certs.READ)[1])
+        self.assertNotIn("hidden", json.dumps(read))
+        old = [c["key"] for c in read["certificates"] if c["key"][1:3] == ["le-http", "w.test"]]
+        self.assertEqual(len(old), 1)
+        return json.dumps({"state": read["state"], "remove": old})
+
+    def names(self, file):
+        return [c["domain"]["main"] for body in self.server.stores[file].values() for c in body["Certificates"]]
+
+    def test_prune(self):
+        code, log = self.script(edge_certs.PRUNE, self.order())
+        self.assertEqual((code, self.server.calls), (0, ["stop", "-", "-", "start"]), log)
+        self.assertEqual(self.names("acme-le-http.json"), ["a.test"])
+        self.assertEqual(self.names("acme-le-dns.json"), ["*.w.test", "w.test"])
+        (backup,) = [name for name in self.server.stores if ".bak-" in name]
+        self.assertEqual(self.names(backup), ["a.test", "w.test"])
+
+    def test_changes_since_the_list(self):
+        def drop():  # the wildcard, for which the older certificate could go
+            self.server.stores["acme-le-dns.json"]["le-dns"]["Certificates"].pop(0)
+
+        def renew():
+            self.server.stores["acme-le-dns.json"]["le-dns"]["Certificates"][0]["certificate"] = "bmV3"
+
+        def settings():
+            self.server.args = [flag for flag in FLAGS if "le-dns" not in flag]
+
+        def routes():
+            (Path(self.root) / "dynamic/tool.yml").write_text("http: {}")
+
+        for change in (drop, renew, settings, routes):
+            for when in ("before", "at the stop"):
+                with self.subTest(change=change.__name__, when=when):
+                    self.setUp()
+                    order = self.order()
+                    if when == "before":
+                        change()
+                        calls = []
+                    else:
+                        self.server.at_stop = change
+                        calls = ["stop", "start"]
+                    code, _ = self.script(edge_certs.PRUNE, order)
+                    self.assertRegex(str(code), "have changed since the list was made. Nothing was removed")
+                    self.assertEqual((self.server.calls, self.server.running), (calls, True))
+                    self.assertIn("w.test", self.names("acme-le-http.json"))
+
+    def test_a_stopped_edge_stays_stopped(self):
+        order = self.order()
+        self.server.running = False
+        self.assertEqual(self.script(edge_certs.PRUNE, order)[0], 0)
+        self.assertEqual((self.server.calls, self.server.running), (["-", "-"], False))
 
 
 if __name__ == "__main__":
