@@ -159,7 +159,7 @@ sudo site-hosting mail alias list
 - An alias can deliver only to a domain where the hub already has a mailbox or alias. Forwarding outside the hub
   keeps the original sender, who has no relay here. `mail check` lists existing aliases with outside targets.
 - **A copy of a mailbox's mail:** when the alias is a mailbox, it keeps its mail and the other one gets a copy. Use it for
-  a mailbox that only a program logs in to, so that someone reads the bounces. `mail alias delete` ends the copies, and
+  a mailbox that only a program logs in to, so that someone reads the bounces. `mail alias delete` (or `del`) ends the copies, and
   so does deleting either mailbox. An alias that would lead back to itself is refused.
 - A login sends only as its own address and its aliases, not as every address of the catch-all. A mailbox that gets
   copies counts as an alias here: its login can also send as the mailbox that it gets them from.

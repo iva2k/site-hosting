@@ -474,6 +474,27 @@ class Check(unittest.TestCase):
                 ],
             )
 
+    def test_alias_delete_and_del(self):
+        lines = {"alerts@shop.test": ["alerts@shop.test", "mail@shop.test", "reader@shop.test"]}
+        for word in ("delete", "del"):
+
+            def run(target, word=word):
+                command = ["site-hosting", "mail", "alias", word, "alerts@shop.test", target]
+                with patch("sys.argv", command), contextlib.redirect_stdout(io.StringIO()):
+                    return cli.run()
+
+            with (
+                self.subTest(word),
+                patch.object(mail_hub, "installed", return_value=mail_hub.Record("/x", "ops@elsewhere.test", {})),
+                patch.object(mail_hub, "aliases", side_effect=lambda _: {k: list(v) for k, v in lines.items()}),
+                patch.object(mail_hub, "setup") as setup,
+            ):
+                self.assertEqual(run("reader@shop.test"), 0)
+                setup.assert_called_once_with("/x", "alias", "del", "alerts@shop.test", "reader@shop.test")
+                with self.assertRaisesRegex(ValueError, "keeps its mail out of a catch-all"):
+                    run("alerts@shop.test")
+                setup.assert_called_once()
+
     def test_check_sees_a_copy(self):
         own = "mail@shop.test mail@shop.test"
         self.live = LIVE.replace(own, own + "\nalerts@shop.test alerts@shop.test,mail@shop.test")

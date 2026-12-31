@@ -216,7 +216,7 @@ def run() -> int:
     others = actions.add_parser("alias", help="Manage aliases").add_subparsers(dest="do", required=True)
     others.add_parser("list")
     for name in ("add", "delete"):
-        action = others.add_parser(name)
+        action = others.add_parser(name, aliases=["del"] if name == "delete" else [])
         action.add_argument("alias", help="an address, or @domain for all its other addresses")
         action.add_argument("address", help="where the mail goes")
     senders = actions.add_parser(
