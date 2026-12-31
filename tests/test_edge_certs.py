@@ -76,6 +76,7 @@ class Certs(unittest.TestCase):
             r"{rule: 'HostRegexp(`^(one|two)\.c\.test$`)', tls: {}}",
             "{rule: 'HostRegexp(`(?<x>[`)', tls: {}}",
             "{rule: 'HostRegexp(`.+`)', tls: {}}",
+            "{rule: 'HostRegexp(`{sub:[a-z]+}.c.test`)', tls: {}}",
         ):
             with self.subTest(router):
                 tool = "http: {routers: {tool: " + router + "}}"
@@ -85,12 +86,44 @@ class Certs(unittest.TestCase):
             "tls: {stores: {default: {defaultGeneratedCert: {resolver: le-dns, domain: {main: c.test}}}}}",
         ):
             self.assertEqual(unused(wildcard, tool=tool)[0], [])
+        # The pattern takes tools.b.test, which only this wildcard covers.
+        other = item("b.test *.b.test", "le-dns")
+        tool = r"http: {routers: {tool: {rule: 'HostRegexp(`^tools\.[ab]\.test$`)', tls: {}}}}"
+        self.assertEqual(unused(other, item("gone.test"), tool=tool)[0], ["gone.test"])
+        # Domains without a resolver ask for nothing, so the pattern counts.
+        tool = tool.replace("{}}}}", "{domains: [{main: x.test}]}}}}")
+        self.assertEqual(unused(other, item("gone.test"), tool=tool)[0], ["gone.test"])
         # Two labels are too deep for the wildcard, and a TLS passthrough needs no certificate here.
         for tool in (
             "http: {routers: {tool: {rule: 'Host(`a.b.c.test`)', tls: {}}}}",
             "tcp: {routers: {tool: {rule: 'HostSNI(`tool.c.test`)', tls: {passthrough: true}}}}",
         ):
             self.assertEqual(unused(wildcard, tool=tool)[0], ["c.test"])
+
+    def test_rules_that_do_not_say_which_names(self):
+        for rule in (
+            "PathPrefix(`/x`)",
+            "Host(`o.test`) || PathPrefix(`/x`)",
+            "!Host(`o.test`)",
+            "Host(`o.test`) && (",
+            "HostRegexp(`{sub:[a-z]+}.any.test`) || Method(`GET`)",
+        ):
+            with self.subTest(rule):
+                tool = "http: {routers: {tool: {rule: '" + rule + "', tls: {}}}}"
+                names, notes = unused(item("gone.test"), item("a.test", "le"), tool=tool)
+                self.assertEqual(names, ["a.test"])  # no resolver reads its store
+                self.assertIn("router tool doesn't say which names", notes[0])
+        tool = "tcp: {routers: {tool: {rule: 'HostSNI(`*`)', tls: {}}}}"
+        self.assertEqual(unused(item("gone.test"), tool=tool)[0], [])
+        for rule in (
+            "Host(`o.test`) && PathPrefix(`/x`)",
+            "Host(`o.test`) && !PathPrefix(`/(x)`)",
+            "(Host(`o.test`) || Host(`p.test`)) && (Method(`GET`) || Path(`/a`, `/b`))",
+            "!(!Host(`o.test`))",
+        ):
+            with self.subTest(rule):
+                tool = "http: {routers: {tool: {rule: '" + rule + "', tls: {}}}}"
+                self.assertEqual(unused(item("gone.test"), tool=tool), (["gone.test"], []))
 
     def test_settings(self):
         # A store that no resolver reads any more serves nothing.
@@ -99,7 +132,6 @@ class Certs(unittest.TestCase):
         self.assertEqual(unused(item("a.test", "le"), args=[])[0], [])
         self.assertEqual(unused(item("imap.a.test"), args=[*FLAGS, "--entrypoints.web.http.tls=true"])[0], [])
         self.assertIn("docker", unused(args=[*FLAGS, "--providers.docker=true"])[1][0])
-        self.assertIn("any", unused(tool="http: {routers: {any: {rule: 'PathPrefix(`/`)', tls: {}}}}")[1][0])
 
     def test_files_that_cannot_be_read(self):
         for text in ('http: {routers: {{ env "X" }}}', "a: [", "- a"):
@@ -107,13 +139,13 @@ class Certs(unittest.TestCase):
                 unused(tool=text)
         self.assertEqual(unused(tool="# {{ a comment }}\n")[0], [])
 
-    def command(self, *args, answer="y", certificates=(item("a.test www.a.test"), item("gone.test"))):
+    def command(self, *args, answer="y", certificates=(item("a.test www.a.test"), item("gone.test")), **files):
         """Run it with a made-up server, and return the code, the output and the calls."""
         calls = []
 
         def remote(command, script, *rest):
             calls.append((command, script, rest))
-            return json.dumps(found(*certificates)) if script == edge_certs.READ else "Removed 1.\n"
+            return json.dumps(found(*certificates, **files)) if script == edge_certs.READ else "Removed 1.\n"
 
         log = io.StringIO()
         with (
@@ -151,6 +183,16 @@ class Certs(unittest.TestCase):
         for answer, why in (("n", "declined"), ("", "declined"), (None, "a terminal is required for this step")):
             code, log, calls = self.command("prune", answer=answer)
             self.assertEqual((code, len(calls)), (why, 1))
+        # What only a pattern or a rule without names can use isn't in the order.
+        mixed = [item("b.test *.b.test", "le-dns"), item("gone.test"), item("a.test", "le")]
+        for rule, wanted in ((r"HostRegexp(`^tools\.[ab]\.test$`)", mixed[1:]), ("PathPrefix(`/x`)", mixed[2:])):
+            tool = "http: {routers: {tool: {rule: '" + rule + "', tls: {}}}}"
+            self.assertIn(
+                "b.test *.b.test\n    2026-12-16 to 2027-03-16, 60 days left; used by tool",
+                self.command(certificates=mixed, tool=tool)[1],
+            )
+            calls = self.command("prune", certificates=mixed, tool=tool)[2]
+            self.assertEqual(json.loads(calls[1][2][1])["remove"], [each["key"] for each in wanted])
         code, log, calls = self.command("prune", certificates=[item("a.test www.a.test")])
         self.assertEqual((code, len(calls)), (0, 1))
 

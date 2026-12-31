@@ -7,6 +7,8 @@ renew it. The private keys stay on the server: what comes back from there are th
 from __future__ import annotations
 
 import argparse
+import ast
+import itertools
 import json
 import re
 import shlex
@@ -192,6 +194,7 @@ class Router:
     asked: set[str]
     served: set[str]
     patterns: list[str]
+    anyone: bool = False  # it also takes names that can't be told from its rule
 
 
 def strings(rule: str, matcher: str) -> list[str]:
@@ -243,7 +246,8 @@ def routers(files: dict[str, str], every: bool = False) -> list[Router]:
                 if tls.get("passthrough"):
                     continue
                 rule = str(router.get("rule") or "")
-                hosts = {text.lower() for text in strings(rule, host) if text != "*"}
+                named = strings(rule, host)
+                hosts = {text.lower() for text in named if text != "*"}
                 domains = wanted_names(tls.get("domains") or [])
                 resolver = tls.get("certResolver")
                 found.append(
@@ -252,8 +256,9 @@ def routers(files: dict[str, str], every: bool = False) -> list[Router]:
                         resolver,
                         (domains or hosts) if resolver else set(),
                         hosts | domains,
-                        # A resolver gets no certificate for a pattern: with domains, those are what it asks for.
-                        [] if domains else strings(rule, host + "Regexp"),
+                        # With domains, those are what the resolver gets certificates for, whatever the rule matches.
+                        [] if resolver and domains else strings(rule, host + "Regexp"),
+                        not (resolver and domains) and ("*" in named or any_host(rule, host)),
                     )
                 )
         for name, store in ((data.get("tls") or {}).get("stores") or {}).items():
@@ -265,13 +270,40 @@ def routers(files: dict[str, str], every: bool = False) -> list[Router]:
 
 
 def takes(pattern: str, name: str) -> bool:
-    """Whether a HostRegexp can serve a certificate's name. Go's syntax isn't quite Python's, so in doubt it can."""
-    base = name.removeprefix("*.")
-    if base in pattern.replace("\\", "").lower():
+    """Whether a HostRegexp can match a host that a certificate's name stands for. In doubt it can.
+
+    A wildcard stands for any label, and no test shows that a pattern matches none of them. Go's syntax isn't quite
+    Python's: what Python reads differently, or can't read, counts as a match. So does the {name:pattern} of Traefik 2."""
+    if name.startswith("*.") or "[[:" in pattern or re.search(r"\{\s*[A-Za-z]", pattern):
         return True
     try:
-        return bool(re.search(pattern, name.replace("*", "x"), re.I))
+        return bool(re.search(pattern, name, re.I))
     except re.error:
+        return True
+
+
+def any_host(rule: str, host: str) -> bool:
+    """Whether a rule can match a host that none of its Host matchers names, as PathPrefix(`/x`) or !Host(`x`) does."""
+    logic = re.sub(
+        rf"\b{host}(?:Regexp)?\(\s*@(?:\s*,\s*@)*\s*\)", " HOST ", re.sub(QUOTED, "@", rule), flags=re.I
+    )
+    logic = re.sub(r"\b\w+\([^()]*\)", " OTHER ", logic)
+    logic = logic.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
+
+    def values(node: ast.expr) -> set[bool]:
+        """What a part can be for a host that no matcher names."""
+        if isinstance(node, ast.Name):
+            return {"HOST": {False}, "OTHER": {False, True}}[node.id]
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return {not value for value in values(node.operand)}
+        if isinstance(node, ast.BoolOp):
+            join = all if isinstance(node.op, ast.And) else any
+            return {join(parts) for parts in itertools.product(*map(values, node.values))}
+        raise ValueError
+
+    try:
+        return True in values(ast.parse(logic.strip(), mode="eval").body)
+    except (SyntaxError, ValueError, KeyError):
         return True
 
 
@@ -290,7 +322,9 @@ def uses(certificates: list[Certificate], wanting: list[Router], now: float) -> 
             for i in own if any(certificates[i].end > now for i in own) else covering:
                 users[i].append(router.name)
         for i, item in enumerate(certificates):
-            if item.loaded and any(takes(pattern, name) for pattern in router.patterns for name in item.names):
+            if item.loaded and (
+                router.anyone or any(takes(pattern, name) for pattern in router.patterns for name in item.names)
+            ):
                 users[i].append(router.name)
     return [list(dict.fromkeys(names)) for names in users]
 
@@ -318,9 +352,9 @@ def judge(found: dict, now: float) -> tuple[list[tuple[Certificate, list[str]]],
     every = any(re.match(r"--entrypoints\.[^.]+\.http\.tls", flag, re.I) for flag in flags)
     wanting = routers(found["files"], every)
     notes = [
-        f"The router {router.name} takes names by a rule without any host name, so it can use any certificate."
+        f"The rule of the router {router.name} doesn't say which names it takes, so every certificate counts as used."
         for router in wanting
-        if not router.served and not router.patterns
+        if router.anyone
     ]
     others = {match[1] for flag in flags if (match := re.match(r"--providers\.([^.=]+)", flag, re.I))} - {"file"}
     if others:

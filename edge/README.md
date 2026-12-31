@@ -434,8 +434,9 @@ site-hosting edge certs prune user@edge-host   # shows the unused ones, asks, th
   uses that resolver's certificates. One without a resolver uses any that covers its name, such as a wildcard. A name
   that only the catch-all's pattern matches is not in use: no router asks for its certificate.
 - A store that no resolver in Traefik's settings reads is not in use either.
-- It stops at a file that it can't read for sure, such as a Go template, and says when a router takes any name or
-  Traefik has other sources of routes. Then look at the list yourself.
+- It stops at a file that it can't read for sure, such as a Go template. When a router without domains of its own takes names by a
+  pattern, every wildcard counts as used, and when its rule doesn't say which names it takes (`PathPrefix` alone), every
+  certificate does. It says so, and also when Traefik has other sources of routes: then look at the list yourself.
 
 `prune` always asks, so it needs a terminal. It stops Traefik, since Traefik holds its stores in memory and writes them
 back: **every site is down for some seconds**. It keeps each changed store as it was next to the store, in the
