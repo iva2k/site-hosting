@@ -107,8 +107,13 @@ def web_step(listen: str | None = None) -> Step:
 def needs(inventory: Inventory) -> tuple[dict[str, list], list]:
     """The open ports of each server, and the DNS records. GitHub deploys the sites over SSH."""
     used = {domain.web_server for domain in inventory.domains.values() if domain.site}
-    return {
-        name: [{"port": 22, "protocol": "tcp", "from": "any", "part": "web"}]
-        for name in inventory.servers
-        if name in used
-    }, []
+    ports: dict[str, list] = {}
+    for name in inventory.servers:
+        if name in used:
+            ports[name] = [{"port": 22, "protocol": "tcp", "from": "any", "part": "web"}]
+        listen = inventory.listen(name)
+        if listen:
+            ports.setdefault(name, []).append(
+                {"port": listen[1], "protocol": "tcp", "from": "edge", "part": "web"}
+            )
+    return ports, []

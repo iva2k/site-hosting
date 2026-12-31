@@ -3,13 +3,18 @@
 import argparse
 import ast
 import contextlib
+import difflib
+import io
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
+
 import site_hosting
 from site_hosting import cli
-from site_hosting.edge_deploy import check_backend
+from site_hosting.edge_deploy import send_to_servers
+from site_hosting.edge_interview import interview
 from site_hosting.sites import parse
 
 SERVERS = """servers:
@@ -63,17 +68,76 @@ class Parts(unittest.TestCase):
 
     def test_backend(self):
         inv = parse(SERVERS)
-        check_backend(inv.narrow("edge", "both"), {})
+        send_to_servers(inv.narrow("edge", "both"), {})
         router = inv.narrow("edge", "router")
-        check_backend(router, {"apache": {"url": "http://192.0.2.10:880"}})
+        config = {"apache": {"url": "http://192.0.2.10:880"}}
+        send_to_servers(router, config)
+        self.assertEqual(config["apache"]["servers"], {})
+        self.assertNotIn("server", config["apache"]["domains"][0])
         for config in ({}, {"apache": {"url": "http://127.0.0.1:880"}}):
-            with self.assertRaisesRegex(
-                SystemExit, "a.test's website isn't on router but on web1: set apache.url"
-            ):
-                check_backend(router, config)
+            with self.assertRaisesRegex(SystemExit, "a.test's website isn't on router but on web1: give web1"):
+                send_to_servers(router, config)
         mixed = parse(SERVERS.replace("edge: both", "edge: router")).narrow("edge", "router")
         with self.assertRaisesRegex(SystemExit, "several servers"):
-            check_backend(mixed, {"apache": {"url": "http://192.0.2.10:880"}})
+            send_to_servers(mixed, {"apache": {"url": "http://192.0.2.10:880"}})
+
+    def routes(self, text, edge="both", default=""):
+        config = {
+            "acme": {"email": "me@a.test", "tls_mode": "http-01"},
+            "dev1": {"host": "dev.a.test", "url": "http://192.0.2.1"},
+            "prod1": {"host": "prod.a.test", "url": "http://192.0.2.1"},
+            "apache": {"url": "http://127.0.0.1:880", "default_domain": default},
+        }
+        send_to_servers(parse(text).narrow("edge", edge), config)
+        options = argparse.Namespace(ssh_target="x", env_file=Path("missing"), diff_only=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return interview(options, config)[1]
+
+    def test_a_server_per_domain(self):
+        text = """servers:
+  both: {host: both.test, parts: [edge, web], address: 192.0.2.1}
+  web1: {host: web1.test, parts: [web], address: 192.0.2.10}
+  web2: {host: web2.test, parts: [web], address: 192.0.2.20, port: 8880}
+domains:
+  - {name: a.test, web: both}
+  - {name: b.test, web: both, tls_mode: dns-01-wildcard, dns_provider: cloudflare}
+  - {name: c.test, web: both}
+  - {name: sub.a.test, web: both}
+"""
+        before = self.routes(text)
+        self.assertNotIn("web-", before.replace("web-secure", ""))
+        moved = self.routes(text.replace("c.test, web: both", "c.test, web: web1"))
+        changed = [
+            line[1:].strip()
+            for line in difflib.unified_diff(before.splitlines(), moved.splitlines(), lineterm="", n=0)
+            if line[0] in "+-" and not line.startswith(("+++", "---")) and line[1:].strip()
+        ]
+        for line in changed:  # the shared rule of the server that it left, and what is new
+            self.assertNotIn("main: 'a.test'", line)
+            self.assertNotIn("b.test", line)
+        data = yaml.safe_load(moved)["http"]
+        self.assertEqual(
+            data["services"]["web-web1"]["loadBalancer"]["servers"], [{"url": "http://192.0.2.10:880"}]
+        )
+        router = data["routers"]["web-web1-http"]
+        self.assertEqual((router["service"], router["priority"]), ("web-web1", 2))
+        self.assertEqual(router["tls"]["domains"], [{"main": "c.test", "sans": ["www.c.test"]}])
+        self.assertEqual(data["routers"]["apache-http"]["service"], "apache")
+        self.assertEqual(data["routers"]["apache-dns-cloudflare"]["service"], "apache")
+
+        # A subdomain on another server must win against its parent's router, which matches it too.
+        data = yaml.safe_load(self.routes(text.replace("sub.a.test, web: both", "sub.a.test, web: web2")))["http"]
+        router = data["routers"]["web-web2-http-over-1"]
+        self.assertEqual((router["service"], router["priority"]), ("web-web2", 3))
+        self.assertEqual(
+            data["services"]["web-web2"]["loadBalancer"]["servers"], [{"url": "http://192.0.2.20:8880"}]
+        )
+
+        # Unknown hosts follow the default domain to its server.
+        data = yaml.safe_load(
+            self.routes(text.replace("c.test, web: both", "c.test, web: web1"), default="c.test")
+        )
+        self.assertEqual(data["http"]["routers"]["apache-default"]["service"], "web-web1")
 
     def test_needs(self):
         needs = cli.needs(parse(SERVERS))
@@ -83,6 +147,11 @@ class Parts(unittest.TestCase):
         self.assertEqual(
             [(r["name"], r["server"]) for r in needs["dns"]], [("a.test", "router"), ("b.test", "both")]
         )
+        text = SERVERS.replace("[web]", "[web], address: 192.0.2.10").replace(
+            "[edge]", "[edge], address: 192.0.2.1"
+        )
+        apache = {"port": 880, "protocol": "tcp", "from": "edge", "part": "web"}
+        self.assertEqual(cli.needs(parse(text))["servers"]["web1"]["ports"][1:], [apache])
 
     def test_install(self):
         with (

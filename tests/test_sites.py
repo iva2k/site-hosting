@@ -77,6 +77,13 @@ class Sites(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, why):
                 inv.narrow(part, name)
 
+    def test_address(self):
+        text = SERVERS.replace("[edge, web]", "[edge, web], address: 192.0.2.1")
+        inv = parse(text.replace("[web]", "[web], address: 192.0.2.2"))
+        self.assertEqual((inv.listen("web1"), inv.listen("both")), (("192.0.2.2", 880), None))
+        self.assertEqual(inv.narrow("web", "web1").edges(), ["192.0.2.1"])
+        self.assertIsNone(parse(BASE).listen("server"))
+
     def test_single_server_is_named_freely(self):
         inv = parse(BASE)
         self.assertIs(inv.narrow("edge", "me@anything"), inv)
@@ -99,6 +106,12 @@ class Sites(unittest.TestCase):
             (", web: web1", "", "line 5: web: required"),
             ("web: web1", "web: web1, edge: web1", "line 5: edge: server web1 does not have"),
             ("alias_of: a.test", "alias_of: a.test, web: both", "line 6: web: an alias"),
+            ("[web]", "[web], address: 127.0.0.1", "line 3: address"),
+            ("[web]", "[web], address: web1.test", "line 3: address"),
+            ("[web]", "[web], port: 880", "line 3: port"),
+            ("[web]", "[web], address: 192.0.2.2, port: 0", "line 3: port"),
+            ("[edge, web]", "[edge, web], address: 192.0.2.1, port: 880", "line 2: port"),
+            ("[web]", "[web], address: 192.0.2.2", "line 2: both: needs an address too"),
         ):
             with self.subTest(new=new), self.assertRaisesRegex(ValueError, why):
                 self.assertIn(old, SERVERS)

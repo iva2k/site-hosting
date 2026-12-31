@@ -456,25 +456,37 @@ def main(diff_only: bool = False, web_step: Callable[[str], Step] | None = None)
     return rc
 
 
-def check_backend(inventory: Inventory, config: dict) -> None:
-    """The edge sends all its domains to one Apache: its own, or the one that apache.url names."""
+def send_to_servers(inventory: Inventory, config: dict) -> None:
+    """Put the inventory's domains into the edge config, each with the server that has its website.
+
+    A domain of the edge's own Apache names no server and goes to apache.url. So does a website elsewhere without an
+    address in the inventory, as long as apache.url says where that is."""
     here = next(iter(inventory.servers))
-    other = {d.web_server: d.name for d in inventory.domains.values() if d.web_server != here}
-    if not other:
-        return
-    used = {d.web_server for d in inventory.domains.values()}
-    if len(used) > 1:
-        raise SystemExit(
-            f"The websites of {here}'s domains are on several servers ({', '.join(sorted(map(str, used)))}), "
-            "and the edge can't send them to more than one yet."
-        )
-    server, domain = next(iter(other.items()))
+    apache = config.setdefault("apache", {})
     url = config_get(config, "apache.url")
-    if not url or urlparse(normalize_url(str(url))).hostname in ("localhost", "127.0.0.1", "::1"):
+    away = url and urlparse(normalize_url(str(url))).hostname not in ("localhost", "127.0.0.1", "::1")
+    unplaced = set()
+    apache["domains"], apache["servers"] = [], {}
+    for domain in inventory.domains.values():
+        entry, server = domain.edge(), domain.web_server
+        listen = inventory.listen(server) if server else None
+        if listen:
+            apache["servers"][server] = f"http://{listen[0]}:{listen[1]}"
+            entry["server"] = server
+        else:
+            unplaced.add(server)
+            if server != here and not away:
+                raise SystemExit(
+                    f"{domain.name}'s website isn't on {here}"
+                    + (f" but on {server}: give {server} an address in the inventory, or" if server else ":")
+                    + " set apache.url in the edge config to where the edge reaches it."
+                )
+        apache["domains"].append(entry)
+    if len(unplaced) > 1:
         raise SystemExit(
-            f"{domain}'s website isn't on {here}"
-            + (f" but on {server}" if server else "")
-            + ": set apache.url in the edge config to where the edge reaches it."
+            f"The websites of {here}'s domains are on several servers ({', '.join(sorted(map(str, unplaced)))}), and "
+            "apache.url names only one. Give the others an address in the inventory. A server with an edge has none "
+            "for its websites, since its Apache answers only that edge."
         )
 
 
@@ -508,8 +520,7 @@ def deploy_one(args: argparse.Namespace) -> int:
     # Recorded with the server, so a bare deploy.py uses the same config.
     args.config = config_path
     if getattr(args, "inventory", None):
-        check_backend(args.inventory, config)
-        config.setdefault("apache", {})["domains"] = [d.edge() for d in args.inventory.domains.values()]
+        send_to_servers(args.inventory, config)
 
     if args.render_only is not None:
         return _deploy(args, None, [], [], sudo_password=None, config=config)

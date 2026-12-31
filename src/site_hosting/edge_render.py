@@ -160,7 +160,10 @@ def normalize_apache_domains_config(raw) -> list[dict]:
         dns_provider = entry.get("dns_provider")
         if dns_provider is not None:
             dns_provider = str(dns_provider).strip() or None
-        out.append({"main": main, "sans": sans_clean, "tls_mode": tls_mode, "dns_provider": dns_provider})
+        item = {"main": main, "sans": sans_clean, "tls_mode": tls_mode, "dns_provider": dns_provider}
+        if entry.get("server"):
+            item["server"] = str(entry["server"])
+        out.append(item)
     return out
 
 
@@ -362,7 +365,20 @@ def extract_ssh_target_domain(ssh_target: str) -> str | None:
     return target
 
 
-def build_apache_fallback(default_domain: str | None, default_resolver: str) -> tuple[str, str]:
+def service_name(entry: dict) -> str:
+    """The Traefik service of a domain's website: the Apache of apache.url, or another server of the inventory."""
+    return f"web-{entry['server']}" if entry.get("server") else "apache"
+
+
+def router_priority(entry: dict, entries: list[dict]) -> int:
+    """2, and more for a subdomain of a domain on another server, whose router matches it too."""
+    above = [other for other in entries if entry["main"].endswith("." + other["main"])]
+    return 2 + (len(above) if any(service_name(other) != service_name(entry) for other in above) else 0)
+
+
+def build_apache_fallback(
+    default_domain: str | None, default_resolver: str, service: str = "apache"
+) -> tuple[str, str]:
     """Build the apache-default fallback router and matching middleware YAML.
 
     The fallback router catches any host that didn't match a more specific
@@ -393,7 +409,7 @@ def build_apache_fallback(default_domain: str | None, default_resolver: str) -> 
       priority: 1
       entryPoints:
         - websecure
-      service: apache
+      service: {service}
       middlewares:
         - rewrite-default-host
       tls:
@@ -429,7 +445,7 @@ def build_apache_routers_yaml(
     default_tls_mode: str,
     default_dns_provider: str | None,
 ) -> tuple[str, dict[str, tuple[str, str | None]]]:
-    """Emit the apache router(s) YAML block, grouped by resolver.
+    """Emit the apache router(s) YAML block, grouped by server and resolver.
 
     Each entry in ``domains_struct`` carries an effective (tls_mode,
     dns_provider) - either explicit override fields or inherited from
@@ -456,24 +472,28 @@ def build_apache_routers_yaml(
     if not domains_struct:
         return "", {}
 
-    # Group by resolver. Use a list-of-pairs structure so order is
-    # preserved for stable YAML output.
-    groups: dict[str, list[dict]] = {}
+    # Group by server and resolver, in the order of the list for stable
+    # YAML output. A subdomain of a domain on another server is a group of
+    # its own, since it needs a higher priority.
+    groups: dict[tuple[str, str, int], list[dict]] = {}
     resolvers: dict[str, tuple[str, str | None]] = {}
     for entry in domains_struct:
         tls_mode, dns_provider = effective_tls_for_entry(entry, default_tls_mode, default_dns_provider)
         name = resolver_name(tls_mode, dns_provider)
         if name not in resolvers:
             resolvers[name] = (tls_mode, dns_provider)
-            groups[name] = []
-        groups[name].append(entry)
+        key = service_name(entry), name, router_priority(entry, domains_struct)
+        groups.setdefault(key, []).append(entry)
 
     blocks: list[str] = []
-    multi = len(groups) > 1
-    for name, entries in groups.items():
+    multi = len(resolvers) > 1
+    for (service, name, priority), entries in groups.items():
         bases = [e["main"] for e in entries]
         rule = _hostregexp_for_bases(bases)
-        router_id = name.replace("le-", "apache-", 1) if multi else "apache"
+        router_id = name.replace("le-", f"{service}-", 1) if multi else service
+        if priority > 2:
+            router_id += f"-over-{priority - 2}"
+        where = "host-side Apache" if service == "apache" else f"Apache on {service.removeprefix('web-')}"
         # tls.domains entries carry the SANs from each entry, with the
         # mode-appropriate auto-SAN (www. for http-01, *. for dns-01).
         tls_mode, _ = resolvers[name]
@@ -505,14 +525,14 @@ def build_apache_routers_yaml(
                 domain_lines.append(f"            sans: [{sans_yaml}]")
         domains_block = "\n".join(domain_lines)
         block = (
-            f"    # ---------- {router_id}: catch-all -> host-side Apache "
+            f"    # ---------- {router_id}: catch-all -> {where} "
             f"(resolver {name}) ----------\n"
             f"    {router_id}:\n"
             f"      rule: '{rule}'\n"
-            f"      priority: 2\n"
+            f"      priority: {priority}\n"
             f"      entryPoints:\n"
             f"        - websecure\n"
-            f"      service: apache\n"
+            f"      service: {service}\n"
             f"      tls:\n"
             f"        certResolver: {name}\n"
             f"        domains:\n"
@@ -680,6 +700,7 @@ def render_routes(
     apache_domains_struct: list[dict],
     default_tls_mode: str,
     default_dns_provider: str | None,
+    web_servers: dict[str, str] | None = None,
 ) -> tuple[str, dict[str, tuple[str, str | None]]]:
     r"""Patch placeholder hostnames, target URLs, and apache router(s) in routes.yml.
 
@@ -696,6 +717,9 @@ def render_routes(
       ``apache_default_domain`` is None).
     * The placeholder apache backend URL with the real one.
 
+    ``web_servers`` maps the other servers with websites to their URLs, and
+    each one that a domain names becomes a service of its own.
+
     Returns ``(rendered_yaml, resolvers_used)``. ``resolvers_used`` is
     every resolver name referenced anywhere in the file - dev1, prod1,
     each apache group, and (if enabled) the apache-default fallback.
@@ -711,14 +735,16 @@ def render_routes(
     # global default. Without this, fallback would need a separate cert
     # provisioned just for the default-domain pin.
     fallback_resolver = resolver_name(default_tls_mode, default_dns_provider)
+    fallback_service = "apache"
     if apache_default_domain:
         for entry in apache_domains_struct:
             if entry["main"] == apache_default_domain:
                 tm, dp = effective_tls_for_entry(entry, default_tls_mode, default_dns_provider)
                 fallback_resolver = resolver_name(tm, dp)
+                fallback_service = service_name(entry)
                 break
 
-    fb_router, fb_mw = build_apache_fallback(apache_default_domain, fallback_resolver)
+    fb_router, fb_mw = build_apache_fallback(apache_default_domain, fallback_resolver, fallback_service)
 
     # Build the union of resolvers referenced anywhere - apache groups
     # plus dev1 / prod1 plus (if enabled) the fallback. The default
@@ -747,7 +773,29 @@ def render_routes(
         .replace("    # __APACHE_FALLBACK_ROUTER__", fb_router)
         .replace("  # __APACHE_FALLBACK_MIDDLEWARE__", fb_mw)
     )
-    return rendered, all_resolvers
+    services = ""
+    for name in dict.fromkeys(entry["server"] for entry in apache_domains_struct if entry.get("server")):
+        if name not in (web_servers or {}):
+            raise SystemExit(f"apache.domains: server {name} comes only from an inventory (--sites)")
+        services += service_block(f"web-{name}", (web_servers or {})[name])
+    return add_blocks(rendered, "services", services), all_resolvers
+
+
+def service_block(name: str, url: str) -> str:
+    return f"""    {name}:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: "{url}"
+
+"""
+
+
+def add_blocks(routes: str, section: str, blocks: str) -> str:
+    """Put routers or services in front of those that the section has."""
+    head = f"\n  {section}:\n"
+    assert routes.count(head) == 1
+    return routes.replace(head, head + blocks)
 
 
 def parse_passthrough(config: dict) -> list[dict]:
@@ -819,17 +867,8 @@ def render_passthrough(routes: str, entries: list[dict]) -> str:
       service: acme-passthrough-{number}
 
 """
-        services += f"""    acme-passthrough-{number}:
-      loadBalancer:
-        passHostHeader: true
-        servers:
-          - url: "{entry["url"]}"
-
-"""
-    for section, added in (("  routers:\n", routers), ("  services:\n", services)):
-        assert routes.count("\n" + section) == 1
-        routes = routes.replace("\n" + section, "\n" + section + added)
-    return routes
+        services += service_block(f"acme-passthrough-{number}", entry["url"])
+    return add_blocks(add_blocks(routes, "routers", routers), "services", services)
 
 
 def apache_listen(config: dict) -> str:
