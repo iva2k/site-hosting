@@ -653,8 +653,11 @@ def alias(options) -> int:
             raise ValueError(f"{target}: the hub can't forward mail outside its domains")
         if target in current:
             raise ValueError(f"{name} goes to {target} already")
-        if name in mail_check.follow(target, boxes, existing)[0]:
-            raise ValueError(f"{target}'s mail goes to {name} already, so this would be a loop")
+        before = {key: [old.lower() for old in targets] for key, targets in existing.items()}
+        after = {**before, name: [*(before.get(name) or ([name] if name in boxes else [])), target]}
+        loops = mail_check.looping(boxes, after) - mail_check.looping(boxes, before)
+        if loops:
+            raise ValueError(f"mail to {', '.join(sorted(loops))} would go round in a loop")
         if name in boxes:
             add_copy(directory, name, target)
             current = [name, *(old for old in current if old != name)]

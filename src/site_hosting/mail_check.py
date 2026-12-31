@@ -139,21 +139,67 @@ def local_domains(mailboxes: set[str], aliases: dict[str, list[str]]) -> set[str
     return {address.rpartition("@")[2].lower() for address in mailboxes | aliases.keys()}
 
 
-def follow(address: str, mailboxes: set[str], aliases: dict[str, list[str]]) -> tuple[set[str], list[str]]:
-    """Every address that mail to this one passes or reaches, and those among them that nothing takes."""
-    todo, seen, lost = [address], set(), []
+LONGEST = 1000  # Postfix's virtual_alias_address_length_limit
+
+
+def expand(address: str, mailboxes: set[str], aliases: dict[str, list[str]]) -> list[str] | None:
+    """Where one lookup sends an address, in the order in which Postfix tries the keys. None: nothing takes it.
+
+    user+tag@domain can have a line of its own. Without one, the line of user@domain counts, and the tag goes on to each
+    of its targets. The catch-all comes last."""
+    local, _, domain = address.rpartition("@")
+    user, plus, tag = local.partition("+")
+    for key, passed in ((address, ""), (f"{user}@{domain}", plus + tag)):
+        if key in aliases:
+            return [target.replace("@", passed + "@") for target in aliases[key]]
+        if key in mailboxes:
+            return [address]
+    return aliases.get("@" + domain)
+
+
+@dataclass
+class Way:
+    """Where mail to an address goes."""
+
+    seen: set[str] = field(default_factory=set)  # every address that it passes or reaches
+    lost: list[str] = field(default_factory=list)  # those among them that nothing takes
+    circle: bool = False  # it comes back to an address
+    fails: bool = False  # and Postfix gives up
+
+
+def follow(address: str, mailboxes: set[str], aliases: dict[str, list[str]]) -> Way:
+    """Follow the lines as Postfix does. An address in its own line stays there, and isn't expanded a second time, so a
+    circle through a mailbox's line ends. One without such a line doesn't, nor one that adds a tag on each round."""
+    way = Way()
+    todo: list[tuple[str, bool]] = [(address, False)]
+    path: dict[str, bool] = {}  # each address on the way here, and whether it is in its own line
     while todo:
-        at = todo.pop()
-        if at in seen:
-            continue
-        seen.add(at)
-        targets = aliases.get(at)
-        if targets is None and at not in mailboxes:
-            targets = aliases.get("@" + at.rpartition("@")[2])
+        at, done = todo.pop()
+        if done:
+            del path[at]
+        elif at in path or len(at) > LONGEST:
+            way.circle = True
+            if at not in path or not any(list(path.values())[list(path).index(at) :]):
+                way.fails = True
+                return way
+        elif at not in way.seen:
+            way.seen.add(at)
+            targets = expand(at, mailboxes, aliases)
             if targets is None:
-                lost.append(at)
-        todo += [target for target in targets or [] if target != at]
-    return seen, lost
+                way.lost.append(at)
+            path[at] = at in (targets or [])
+            todo.append((at, True))
+            todo += [(target, False) for target in targets or [] if target != at]
+    return way
+
+
+def looping(mailboxes: set[str], aliases: dict[str, list[str]]) -> set[str]:
+    """The aliases whose mail would come back to them or to one on its way. A catch-all stands for an address without a line."""
+    return {
+        name
+        for name in aliases
+        if follow(("unassigned" + name) if name.startswith("@") else name, mailboxes, aliases).circle
+    }
 
 
 def _receiving(domain: Domain, live: Live, report: Report) -> None:
@@ -169,10 +215,12 @@ def _receiving(domain: Domain, live: Live, report: Report) -> None:
     catch_all = "@" + domain.name in live.aliases
     wanted = ["@" + domain.name] if catch_all else [f"{user}@{domain.name}" for user in ("dmarc", "postmaster")]
     for address in wanted:
-        seen, lost = follow(address, live.mailboxes, live.aliases)
-        found = sorted(seen & live.mailboxes)
+        way = follow(address, live.mailboxes, live.aliases)
+        lost, found = way.lost, sorted(way.seen & live.mailboxes)
         what = f"catch-all {address}" if catch_all else address
-        if lost or not found:
+        if way.fails:
+            report.bad(f"{what} goes to no mailbox: an alias leads back to itself")
+        elif lost or not found:
             report.bad(
                 f"{what} goes to no mailbox" + (f": {', '.join(lost)}" if lost not in ([], [address]) else "")
             )

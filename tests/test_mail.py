@@ -495,6 +495,60 @@ class Check(unittest.TestCase):
                     run("alerts@shop.test")
                 setup.assert_called_once()
 
+    def test_loops(self):
+        """Tags and the catch-all, as Postfix in docker-mailserver 17.0.0 follows them."""
+        boxes = {"alerts@a.test", "reader@a.test", "third@a.test"}
+        own = {box: [box] for box in boxes}
+        copy = {"alerts@a.test": ["alerts@a.test", "reader@a.test"]}
+        tagged = {"reader@a.test": ["reader@a.test", "alerts+tag@a.test"]}
+
+        def follow(address, **lines):
+            way = mail_check.follow(address, boxes, {**own, **lines})
+            return "loop" if way.fails else (sorted(way.seen), way.lost)
+
+        self.assertEqual(follow("alerts+x@a.test", **copy), (["alerts+x@a.test", "reader+x@a.test"], []))
+        self.assertEqual(follow("alerts@a.test", **copy, **tagged), "loop")
+        explicit = {"alerts+tag@a.test": ["third@a.test"]}
+        self.assertNotEqual(follow("alerts@a.test", **copy, **tagged, **explicit), "loop")
+        self.assertEqual(follow("nobody+x@a.test")[1], ["nobody+x@a.test"])
+        catch_all = {"@a.test": ["third@a.test"]}
+        self.assertEqual(follow("nobody+x@a.test", **catch_all), (["nobody+x@a.test", "third@a.test"], []))
+        closed = {
+            "@a.test": ["third@a.test", "alerts@a.test"],
+            "alerts@a.test": ["alerts@a.test", "nobody@a.test"],
+        }
+        # The mailbox's own line ends this one, so Postfix delivers. The command below still refuses to make it.
+        self.assertEqual(
+            follow("nobody@a.test", **closed), (["alerts@a.test", "nobody@a.test", "third@a.test"], [])
+        )
+        self.assertTrue(mail_check.follow("nobody@a.test", boxes, {**own, **closed}).circle)
+        around = {"x@a.test": ["y@a.test"], "y@a.test": ["x@a.test", "third@a.test"]}
+        self.assertEqual(follow("x@a.test", **around), "loop")
+
+        def add(alias, address, lines):
+            with (
+                patch.object(mail_hub, "installed", return_value=mail_hub.Record("/x", "ops@elsewhere.test", {})),
+                patch.object(mail_hub, "mailboxes", return_value=sorted(boxes)),
+                patch.object(mail_hub, "aliases", return_value={k: list(v) for k, v in {**own, **lines}.items()}),
+                patch.object(mail_hub, "add_copy") as copied,
+                patch.object(mail_hub, "setup") as setup,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                try:
+                    mail_hub.alias(argparse.Namespace(do="add", alias=alias, address=address))
+                except ValueError as error:
+                    self.assertFalse(copied.called or setup.called)
+                    return str(error)
+                return copied.called + setup.called
+
+        self.assertRegex(add("reader@a.test", "alerts+tag@a.test", copy), "mail to alerts@a.test, .*loop")
+        self.assertEqual(add("reader@a.test", "alerts+tag@a.test", {**copy, **explicit}), 1)
+        open_end = {**catch_all, "alerts@a.test": ["alerts@a.test", "nobody@a.test"]}
+        self.assertRegex(add("@a.test", "alerts@a.test", open_end), "loop")
+        self.assertEqual(add("@a.test", "reader@a.test", open_end), 1)
+        # A loop that was there before doesn't stop an alias that has nothing to do with it.
+        self.assertEqual(add("info@a.test", "third@a.test", closed), 1)
+
     def test_check_sees_a_copy(self):
         own = "mail@shop.test mail@shop.test"
         self.live = LIVE.replace(own, own + "\nalerts@shop.test alerts@shop.test,mail@shop.test")
