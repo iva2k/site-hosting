@@ -431,12 +431,16 @@ site-hosting edge certs prune user@edge-host   # shows the unused ones, asks, th
   never shows a key. Without a server it takes the only one deployed from here; `--sites`, `--servers`, `--remote-dir`, `-i`
   and `-p` are as for `edge deploy`, and with `--servers` only a server of that list is allowed. It needs key login, and on the server `python3`, `openssl` and access to Docker.
 - It reads every file in the edge's `dynamic/` folder, also those that other tools put there. A router with a resolver
-  uses that resolver's certificates. One without a resolver uses any that covers its name, such as a wildcard. A name
-  that only the catch-all's pattern matches is not in use: no router asks for its certificate.
+  uses that resolver's certificates. One without a resolver uses any that covers its name, such as a wildcard.
+- In `routes.yml`, which the deploy writes, the `domains` of a catch-all say which names it is for. Another name that
+  only its pattern matches is not in use: no router asks for its certificate.
 - A store that no resolver in Traefik's settings reads is not in use either.
-- It stops at a file that it can't read for sure, such as a Go template. When a router without domains of its own takes names by a
-  pattern, every wildcard counts as used, and when its rule doesn't say which names it takes (`PathPrefix` alone), every
-  certificate does. It says so, and also when Traefik has other sources of routes: then look at the list yourself.
+- **It removes nothing when it can't be sure.** It knows what the deploy writes, and in any file HTTP routers whose rule
+  is plain host names: ``Host(`a.example.com`)``, several joined by `||`, or one followed by `&&` and other conditions.
+  For anything else it names the file and the router, `prune` stops, and the list says "no use found" instead of
+  "unused". That covers other rules (a pattern, a wildcard, `PathPrefix` alone), TCP routers, TOML, Go templates, keys in
+  another case, and other sources of routes such as Docker. To clean up, write such a rule with plain host names if you
+  can. Otherwise use the list to decide yourself.
 
 `prune` always asks, so it needs a terminal. It stops Traefik, since Traefik holds its stores in memory and writes them
 back: **every site is down for some seconds**. It keeps each changed store as it was next to the store, in the

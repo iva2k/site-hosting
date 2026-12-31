@@ -7,8 +7,6 @@ renew it. The private keys stay on the server: what comes back from there are th
 from __future__ import annotations
 
 import argparse
-import ast
-import itertools
 import json
 import re
 import shlex
@@ -52,7 +50,7 @@ def routes():
     return {
         str(path): path.read_text("utf-8")
         for path in sorted(Path("dynamic").rglob("*"))
-        if path.suffix in (".yml", ".yaml", ".toml") and path.is_file()
+        if path.suffix.lower() in (".yml", ".yaml", ".toml") and path.is_file()  # as Traefik: extra.YML too
     }
 
 def digest(value):
@@ -163,7 +161,19 @@ if problem:
 """
 )
 
-QUOTED = r"""(`[^`]*`|"(?:\\.|[^"\\])*")"""
+# What this command understands. It is what site-hosting writes, and a rule with plain host names: such a router can't
+# take a name that isn't in it. Whatever else is in the files, Traefik may read in a way that this code doesn't know, so
+# nothing is removed then. Don't extend this to interpret more of Traefik's rules: see [#128].
+GENERATED = "dynamic/routes.yml"
+NAME = r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+"
+HOST = rf"Host\(`{NAME}`\)"
+HOSTS = re.compile(rf"{HOST}(?:\s*\|\|\s*{HOST})*|{HOST}(?:\s*&&\s*!?[A-Za-z]+\(`[^`]*`\))*")
+CATCH_ALL = re.compile(r"HostRegexp\(`(?:\.\+|\^\.\+\$|\^\(\.\+\\\.\)\?[^`]+\$)`\)")
+ENVIRONMENT = re.compile(r"""'\{\{ env "\w+" \}\}'""")  # a whole value, such as the dashboard's users
+
+
+class Unclear(ValueError):
+    """Traefik may use a certificate here in a way that this command can't tell."""
 
 
 @dataclass
@@ -198,119 +208,115 @@ class Router:
     name: str
     resolver: str | None
     asked: set[str]
-    served: set[str]
-    patterns: list[str]
-    anyone: bool = False  # it also takes names that can't be told from its rule
+    names: set[str]
 
 
-def strings(rule: str, matcher: str) -> list[str]:
-    """The arguments of every ``matcher(...)`` in a rule."""
-    found = []
-    for call in re.findall(rf"\b{matcher}\(\s*({QUOTED}(?:\s*,\s*{QUOTED})*)\s*\)", rule, re.I):
-        for text in re.findall(QUOTED, call[0]):
-            found.append(text[1:-1] if text[0] == "`" else json.loads(text))
-    return found
+def only(what: str, data: object, *allowed: str) -> dict:
+    """A mapping with no other keys. Traefik ignores their case, so TLS is one that this code would miss."""
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise Unclear(f"{what} isn't a mapping")
+    for key in data:
+        if key not in allowed:
+            raise Unclear(f"{what} has {key}")
+    return data
 
 
-def parse(path: str, text: str) -> dict:
-    """One of Traefik's dynamic files. A file that can't be read for sure stops the command."""
-    if any("{{" in line for line in text.splitlines() if not line.lstrip().startswith("#")):
-        raise ValueError(f"{path} is a Go template, so its routes can't be read here")
-    try:
-        if path.endswith(".toml"):
-            try:
-                import tomllib  # type: ignore[import-not-found,unused-ignore]
-            except ImportError:
-                raise ValueError(f"{path}: TOML needs Python 3.11 or newer") from None
-            data = tomllib.loads(text)
-        else:
-            data = yaml.safe_load(text)
-    except (yaml.YAMLError, ValueError) as error:
-        raise ValueError(f"can't read {path}: {error}") from None
-    if data is not None and not isinstance(data, dict):
-        raise ValueError(f"can't read {path}: not a mapping")
-    return data or {}
+def domain_names(what: str, domains: object) -> set[str]:
+    names: list[object] = []
+    for entry in domains if isinstance(domains, list) else [domains]:
+        entry = only(f"{what}'s domains", entry, "main", "sans")
+        sans = entry.get("sans") or []
+        names += [entry.get("main"), *(sans if isinstance(sans, list) else [None])]
+    for name in names:
+        if not isinstance(name, str) or not re.fullmatch(rf"(?:\*\.)?{NAME}", name):
+            raise Unclear(f"{what}'s domains have {name}")
+    return {str(name).lower() for name in names}
 
 
-def wanted_names(domains: Iterable[dict]) -> set[str]:
-    return {
-        str(name).lower() for entry in domains for name in [entry.get("main"), *(entry.get("sans") or [])] if name
-    }
+def read_router(path: str, name: str, data: object, resolvers: Iterable[str]) -> Router | None:
+    """One router, or None when it needs no certificate."""
+    what = f"{path}: the router {name}"
+    router = only(what, data, "rule", "entryPoints", "service", "middlewares", "priority", "tls")
+    if "tls" not in router:
+        return None
+    if not isinstance(router["tls"], dict):
+        raise Unclear(f"{what} has tls: {router['tls']}")
+    tls = only(f"{what}'s tls", router["tls"], "certResolver", "domains")
+    resolver = tls.get("certResolver")
+    if resolver is not None and str(resolver).lower() not in resolvers:
+        raise Unclear(f"{what} has the resolver {resolver}, which isn't in Traefik's settings")
+    domains = domain_names(what, tls["domains"]) if tls.get("domains") else set()
+    rule = str(router.get("rule")).strip()
+    if HOSTS.fullmatch(rule):
+        hosts = {host.lower() for host in re.findall(rf"Host\(`({NAME})`\)", rule)}
+    elif path == GENERATED and resolver and domains and CATCH_ALL.fullmatch(rule):
+        hosts = set()  # our own catch-all: its domains are the names that it is for, whatever its pattern matches
+    else:
+        raise Unclear(f"{what} has the rule {rule if len(rule) < 80 else rule[:77] + '...'}")
+    return Router(name, resolver, (domains or hosts) if resolver else set(), hosts | domains)
 
 
-def routers(files: dict[str, str], every: bool = False) -> list[Router]:
-    """Every router that needs a certificate. ``every``: also those without ``tls``."""
-    found = []
+def read_routes(files: dict[str, str], resolvers: Iterable[str]) -> tuple[list[Router], list[str]]:
+    """Every router that needs a certificate, and what couldn't be understood."""
+    found, unclear = [], []
     for path, text in files.items():
-        data = parse(path, text)
-        for kind, host in (("http", "Host"), ("tcp", "HostSNI")):
-            for name, router in ((data.get(kind) or {}).get("routers") or {}).items():
-                tls = router.get("tls")
-                if (tls is None or tls is False) and not every:
-                    continue
-                tls = tls if isinstance(tls, dict) else {}
-                if tls.get("passthrough"):
-                    continue
-                rule = str(router.get("rule") or "")
-                named = strings(rule, host)
-                hosts = {text.lower() for text in named if text != "*"}
-                domains = wanted_names(tls.get("domains") or [])
-                resolver = tls.get("certResolver")
-                found.append(
-                    Router(
-                        name,
-                        resolver,
-                        (domains or hosts) if resolver else set(),
-                        hosts | domains,
-                        # With domains, those are what the resolver gets certificates for, whatever the rule matches.
-                        [] if resolver and domains else strings(rule, host + "Regexp"),
-                        not (resolver and domains) and ("*" in named or any_host(rule, host)),
-                    )
-                )
-        for name, store in ((data.get("tls") or {}).get("stores") or {}).items():
-            generated = store.get("defaultGeneratedCert") or {}
-            asked = wanted_names([generated.get("domain") or {}])
-            if asked:
-                found.append(Router(f"tls.stores.{name}", generated.get("resolver"), asked, asked, []))
-    return found
+        try:
+            text = ENVIRONMENT.sub("'env'", text)
+            if "{{" in text:
+                raise Unclear(f"{path} is a Go template")
+            if not path.lower().endswith((".yml", ".yaml")):
+                raise Unclear(f"{path} isn't YAML")
+            try:
+                data = yaml.safe_load(text)
+            except (yaml.YAMLError, ValueError):
+                raise Unclear(f"{path} isn't valid YAML") from None
+            data = only(path, data, "http", "tls")
+            only(f"{path}: tls", data.get("tls"), "certificates", "options")
+            http = only(
+                f"{path}: http", data.get("http"), "routers", "services", "middlewares", "serversTransports"
+            )
+            routers = http.get("routers") or {}
+            if not isinstance(routers, dict):
+                raise Unclear(f"{path}: routers isn't a mapping")
+            for name, router in routers.items():
+                try:
+                    known = read_router(path, name, router, resolvers)
+                    found += [known] if known else []
+                except Unclear as error:
+                    unclear.append(str(error))
+        except Unclear as error:
+            unclear.append(str(error))
+    return found, unclear
 
 
-def takes(pattern: str, name: str) -> bool:
-    """Whether a HostRegexp can match a host that a certificate's name stands for. In doubt it can.
-
-    A wildcard stands for any label, and no test shows that a pattern matches none of them. Go's syntax isn't quite
-    Python's: what Python reads differently, or can't read, counts as a match. So does the {name:pattern} of Traefik 2."""
-    if name.startswith("*.") or "[[:" in pattern or re.search(r"\{\s*[A-Za-z]", pattern):
-        return True
-    try:
-        return bool(re.search(pattern, name, re.I))
-    except re.error:
-        return True
-
-
-def any_host(rule: str, host: str) -> bool:
-    """Whether a rule can match a host that none of its Host matchers names, as PathPrefix(`/x`) or !Host(`x`) does."""
-    logic = re.sub(
-        rf"\b{host}(?:Regexp)?\(\s*@(?:\s*,\s*@)*\s*\)", " HOST ", re.sub(QUOTED, "@", rule), flags=re.I
+def read_settings(flags: list[str]) -> tuple[dict[str, str], list[str]]:
+    """Each resolver's store from Traefik's command line, and what there can use certificates in other ways."""
+    stores, unclear = {}, []
+    names = dict.fromkeys(
+        match[1].lower()
+        for flag in flags
+        if (match := re.match(r"--?certificatesresolvers\.([^.=]+)", flag, re.I))
     )
-    logic = re.sub(r"\b\w+\([^()]*\)", " OTHER ", logic)
-    logic = logic.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
-
-    def values(node: ast.expr) -> set[bool]:
-        """What a part can be for a host that no matcher names."""
-        if isinstance(node, ast.Name):
-            return {"HOST": {False}, "OTHER": {False, True}}[node.id]
-        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-            return {not value for value in values(node.operand)}
-        if isinstance(node, ast.BoolOp):
-            join = all if isinstance(node.op, ast.And) else any
-            return {join(parts) for parts in itertools.product(*map(values, node.values))}
-        raise ValueError
-
-    try:
-        return True in values(ast.parse(logic.strip(), mode="eval").body)
-    except (SyntaxError, ValueError, KeyError):
-        return True
+    for name in names:
+        start = re.escape(f"certificatesresolvers.{name}.acme.storage=/letsencrypt/")
+        files = [match[1] for flag in flags if (match := re.fullmatch(rf"--?{start}([^/]+)", flag, re.I))]
+        if len(files) == 1:
+            stores[name] = files[0]
+        else:
+            unclear.append(f"Traefik's settings don't name one store in /letsencrypt for the resolver {name}")
+    if not names:
+        unclear.append("Traefik's settings have no resolver")
+    if "--providers.file.directory=/etc/traefik/dynamic" not in [flag.lower() for flag in flags]:
+        unclear.append("Traefik's settings don't read the folder dynamic")
+    providers = {match[1].lower() for flag in flags if (match := re.match(r"--?providers\.([^.=]+)", flag, re.I))}
+    for provider in sorted(providers - {"file"}):
+        unclear.append(f"Traefik also takes routes from {provider}")
+    for flag in flags:
+        if re.match(r"--?(entrypoints\.[^.]+\.http\.tls|configfile)", flag, re.I):
+            unclear.append(f"Traefik's settings have {flag}")
+    return stores, unclear
 
 
 def uses(certificates: list[Certificate], wanting: list[Router], now: float) -> list[list[str]]:
@@ -322,53 +328,36 @@ def uses(certificates: list[Certificate], wanting: list[Router], now: float) -> 
     """
     users: list[list[str]] = [[] for _ in certificates]
     for router in wanting:
-        for name in sorted(router.asked | router.served):
+        for name in sorted(router.names):
             covering = [i for i, item in enumerate(certificates) if item.loaded and item.covers(name)]
-            own = [i for i in covering if name in router.asked and certificates[i].resolver == router.resolver]
+            own = [
+                i
+                for i in covering
+                if name in router.asked and certificates[i].resolver.lower() == str(router.resolver).lower()
+            ]
             for i in own if any(certificates[i].end > now for i in own) else covering:
-                users[i].append(router.name)
-        for i, item in enumerate(certificates):
-            if item.loaded and (
-                router.anyone or any(takes(pattern, name) for pattern in router.patterns for name in item.names)
-            ):
                 users[i].append(router.name)
     return [list(dict.fromkeys(names)) for names in users]
 
 
 def judge(found: dict, now: float) -> tuple[list[tuple[Certificate, list[str]]], list[str]]:
-    """The certificates, each with the routers that use it, and what a person must know before a removal."""
-    flags = [str(arg) for arg in found["args"]]
-    loaded = {
-        (match[1].lower(), match[2])
-        for flag in flags
-        if (
-            match := re.fullmatch(r"--certificatesresolvers\.([^.]+)\.acme\.storage=/letsencrypt/(.+)", flag, re.I)
-        )
-    }
+    """The certificates, each with the routers that are known to use it, and why there may be other uses."""
+    stores, unclear = read_settings([str(arg) for arg in found["args"]])
     certificates = [
         Certificate(
             item["key"],
             ssl.cert_time_to_seconds(item["notBefore"]),
             ssl.cert_time_to_seconds(item["notAfter"]),
-            # No resolver reads the store any more. Without a flag that says so, count it as read.
-            not loaded or (item["key"][1].lower(), item["key"][0]) in loaded,
+            stores.get(item["key"][1].lower()) == item["key"][0],
         )
         for item in found["certificates"]
     ]
-    every = any(re.match(r"--entrypoints\.[^.]+\.http\.tls", flag, re.I) for flag in flags)
-    wanting = routers(found["files"], every)
-    notes = [
-        f"The rule of the router {router.name} doesn't say which names it takes, so every certificate counts as used."
-        for router in wanting
-        if router.anyone
-    ]
-    others = {match[1] for flag in flags if (match := re.match(r"--providers\.([^.=]+)", flag, re.I))} - {"file"}
-    if others:
-        notes.append(f"Traefik also takes routes from {', '.join(sorted(others))}, which this command can't see.")
-    return list(zip(certificates, uses(certificates, wanting, now), strict=True)), notes
+    wanting, more = read_routes(found["files"], stores)
+    return list(zip(certificates, uses(certificates, wanting, now), strict=True)), unclear + more
 
 
-def report(rows: list[tuple[Certificate, list[str]]], now: float) -> None:
+def report(rows: list[tuple[Certificate, list[str]]], now: float, sure: bool) -> None:
+    nobody = "unused" if sure else "no use found"
     store = None
     for item, users in rows:
         if store != (item.store, item.resolver):
@@ -382,7 +371,7 @@ def report(rows: list[tuple[Certificate, list[str]]], now: float) -> None:
         print(f"  {' '.join(item.names)}")
         print(
             f"    {dates}, {f'{days} days left' if item.end > now else 'EXPIRED'}; "
-            + (f"used by {', '.join(users)}" if users else "unused")
+            + (f"used by {', '.join(users)}" if users else nobody)
         )
 
 
@@ -444,17 +433,22 @@ def main(argv: list[str]) -> int:
     command, directory = target(args)
     found = json.loads(remote(command, READ, directory))
     now = time.time()
-    rows, notes = judge(found, now)
+    rows, unclear = judge(found, now)
     unused = [(item, users) for item, users in rows if not users]
-    report(unused if prune else rows, now)
-    for note in notes:
-        print("Note:", note)
+    report(unused if prune else rows, now, not unclear)
+    if unclear:
+        print("Other certificates may be in use too, which this command can't tell:")
+        for reason in unclear:
+            print(f"  {reason}")
     if not prune:
-        print(f"{len(rows)} certificates, {len(unused)} unused")
+        print(f"{len(rows)} certificates, {len(unused)} " + ("without a known use" if unclear else "unused"))
         return 0
     if not unused:
         print("No unused certificates")
         return 0
+    if unclear:
+        print("So nothing is removed.", file=sys.stderr)
+        return 1
     print(
         "\nA certificate removed by mistake has to be requested again, and Let's Encrypt limits how often.\n"
         "Traefik stops for the removal, so every site is down for some seconds."
