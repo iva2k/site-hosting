@@ -4,6 +4,7 @@ It prints names only. Exit code 1: something differs, 2: something wasn't checke
 
 import re
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from . import mail_config, mail_relay
@@ -167,46 +168,63 @@ class Way:
     fails: bool = False  # and Postfix gives up
 
 
+def ring(nodes: Iterable[str], targets: dict[str, list[str]]) -> bool:
+    """Whether some of the addresses lead round to themselves, passing only these."""
+    left = set(nodes)
+    while ends := {at for at in left if not left.intersection(targets[at])}:
+        left -= ends
+    return bool(left)
+
+
 def follow(address: str, mailboxes: set[str], aliases: dict[str, list[str]]) -> Way:
     """Follow the lines as Postfix does. An address in its own line stays there, and isn't expanded a second time, so a
     circle through a mailbox's line ends. One without such a line doesn't, nor one that adds a tag on each round."""
     way = Way()
-    todo: list[tuple[str, bool]] = [(address, False)]
-    path: dict[str, bool] = {}  # each address on the way here, and whether it is in its own line
+    todo = [address]
+    onward: dict[str, list[str]] = {}
+    stays = set()
     while todo:
-        at, done = todo.pop()
-        if done:
-            del path[at]
-        elif at in path or len(at) > LONGEST:
-            way.circle = True
-            if at not in path or not any(list(path.values())[list(path).index(at) :]):
-                way.fails = True
-                return way
-        elif at not in way.seen:
-            way.seen.add(at)
-            targets = expand(at, mailboxes, aliases)
-            if targets is None:
-                way.lost.append(at)
-            path[at] = at in (targets or [])
-            todo.append((at, True))
-            todo += [(target, False) for target in targets or [] if target != at]
+        at = todo.pop()
+        if at in way.seen:
+            continue
+        if len(at) > LONGEST:
+            way.circle = way.fails = True
+            return way
+        way.seen.add(at)
+        targets = expand(at, mailboxes, aliases)
+        if targets is None:
+            way.lost.append(at)
+        elif at in targets:
+            stays.add(at)
+        onward[at] = [target for target in targets or [] if target != at]
+        todo += onward[at]
+    way.circle = ring(onward, onward)
+    way.fails = ring(onward.keys() - stays, onward)
     return way
 
 
-def looping(mailboxes: set[str], aliases: dict[str, list[str]], failing: bool = False) -> set[str]:
-    """The addresses whose mail would come back to them or to one on its way; ``failing``: only where Postfix gives up.
+Routes = tuple[set[str], dict[str, list[str]]]  # the mailboxes, and the aliases
 
-    Any loop shows from one of these: each line's own address, the same with a tag that has no line, which goes on to
-    every target, and an address that only the catch-all takes."""
+
+def new_loops(before: Routes, after: Routes) -> tuple[set[str], set[str]]:
+    """What a change does to the mail of each address: where it would newly come back to an address on its way, and
+    where Postfix would newly give up. The second can happen in a circle that was there before and still delivered.
+
+    Any loop shows from one of these: each line's own address, before or after the change; the same with a tag that has
+    no line, which goes on to every target; and an address that only the catch-all takes."""
+    names = before[1].keys() | after[1].keys() | before[0] | after[0]
     tag = "anything"
-    while any(f"+{tag}@" in name for name in aliases):
+    while any(f"{tag}@" in name for name in names):
         tag += "-else"
     starts = set()
-    for name in aliases:
+    for name in names:
         user, _, domain = name.rpartition("@")
         starts |= {name, f"{user.partition('+')[0]}+{tag}@{domain}"} if user else {tag + name}
-    ways = {start: follow(start, mailboxes, aliases) for start in starts}
-    return {start for start, way in ways.items() if (way.fails if failing else way.circle)}
+    ways = {start: (follow(start, *before), follow(start, *after)) for start in starts}
+    return (
+        {start for start, (old, new) in ways.items() if new.circle and not old.circle},
+        {start for start, (old, new) in ways.items() if new.fails and not old.fails},
+    )
 
 
 def _receiving(domain: Domain, live: Live, report: Report) -> None:

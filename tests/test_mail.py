@@ -523,6 +523,13 @@ class Check(unittest.TestCase):
             follow("nobody@a.test", **closed), (["alerts@a.test", "nobody@a.test", "third@a.test"], [])
         )
         self.assertTrue(mail_check.follow("nobody@a.test", boxes, {**own, **closed}).circle)
+        # Two ways round: only the second passes no mailbox's line. (Postfix gives up here too.)
+        two = {
+            "x@a.test": ["y@a.test", "alerts@a.test"],
+            "y@a.test": ["x@a.test"],
+            "alerts@a.test": ["alerts@a.test", "y@a.test"],
+        }
+        self.assertEqual(follow("x@a.test", **two), "loop")
         around = {"x@a.test": ["y@a.test"], "y@a.test": ["x@a.test", "third@a.test"]}
         self.assertEqual(follow("x@a.test", **around), "loop")
 
@@ -561,7 +568,7 @@ class Check(unittest.TestCase):
         three = {**copy, **tagged, **explicit}
         self.assertRegex(
             change("alerts+tag@a.test", "third@a.test", three, "delete"),
-            "mail to alerts@a.test, reader@a.test would",
+            "mail to alerts\\+tag@a.test, alerts@a.test, reader@a.test would",
         )
         self.assertEqual(change("reader@a.test", "alerts+tag@a.test", three, "delete"), 1)
         self.assertEqual(change("alerts+tag@a.test", "third@a.test", {**copy, **explicit}, "delete"), 1)
@@ -572,6 +579,20 @@ class Check(unittest.TestCase):
         open_end = {**catch_all, "alerts@a.test": ["alerts@a.test", "nobody@a.test"]}
         self.assertRegex(change("@a.test", "alerts@a.test", open_end), "loop")
         self.assertEqual(change("@a.test", "reader@a.test", open_end), 1)
+        # A circle that Postfix leaves, since third is in its own line. One more copy, and it never ends.
+        circle = {
+            "@a.test": ["third@a.test"],
+            "third@a.test": ["third@a.test", "reader@a.test"],
+            "reader@a.test": ["reader@a.test", "info@a.test"],
+        }
+        for start in ("third@a.test", "unlisted@a.test"):
+            self.assertNotEqual(follow(start, **circle), "loop")
+        text = change("reader@a.test", "third+tag@a.test", circle)
+        self.assertRegex(text, "after this, mail to .*, third@a.test would go round in a loop and not arrive")
+        for alias, address in (("reader@a.test", "info@a.test"), ("third@a.test", "reader@a.test")):
+            self.assertEqual(change(alias, address, circle, "delete"), 1)
+        self.assertTrue(change("reader@a.test", None, circle, "delete mailbox"))
+        self.assertEqual(change("alerts@a.test", "reader@a.test", {"@a.test": ["third@a.test"]}), 1)
         # A loop that was there before doesn't stop an alias that has nothing to do with it.
         self.assertEqual(change("info@a.test", "third@a.test", closed), 1)
 
