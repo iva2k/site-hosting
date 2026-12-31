@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -435,6 +436,60 @@ class OnTheServer(unittest.TestCase):
                     self.assertRegex(str(code), "have changed since the list was made. Nothing was removed")
                     self.assertEqual((self.server.calls, self.server.running), (calls, True))
                     self.assertIn("w.test", self.names("acme-le-http.json"))
+
+    def lock(self, folder):
+        """Take away the right to list a folder. Root and Windows have it anyway, so there the call fails instead."""
+        if hasattr(os, "geteuid") and os.geteuid():
+            folder.chmod(0)
+            self.addCleanup(folder.chmod, 0o700)
+            return
+        scandir = os.scandir
+
+        def refuse(path):
+            if Path(path) == folder.relative_to(self.root):
+                raise PermissionError(13, "Permission denied", str(path))
+            return scandir(path)
+
+        patcher = patch("os.scandir", refuse)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_folders_that_cannot_be_listed(self):
+        def nested():
+            self.setUp()
+            folder = Path(self.root) / "dynamic/nested/deeper"
+            folder.mkdir(parents=True)
+            (folder / "app.yml").write_text(router("Host(`tools.g.test`)"))
+            return folder
+
+        nested()
+        files = json.loads(self.script(edge_certs.READ)[1])["files"]
+        self.assertEqual(list(files), ["dynamic/nested/deeper/app.yml", "dynamic/routes.yml"])
+        why = r"can't read .*/dynamic.nested.deeper \(Permission denied\)"
+        self.lock(nested())
+        code, log = self.script(edge_certs.READ)
+        self.assertRegex(str(code), why)
+        self.assertEqual(log, "")
+        self.doCleanups()
+        for when, calls in (("before", []), ("at the stop", ["stop", "start"])):
+            with self.subTest(when):
+                folder = nested()
+                order, stores = self.order(), json.dumps(self.server.stores)
+                if when == "before":
+                    self.lock(folder)
+                else:
+                    self.server.at_stop = lambda folder=folder: self.lock(folder)
+                self.assertRegex(str(self.script(edge_certs.PRUNE, order)[0]), why)
+                self.assertEqual((self.server.calls, self.server.running), (calls, True))
+                self.assertEqual(json.dumps(self.server.stores), stores)
+                self.doCleanups()
+
+    def test_files_that_cannot_be_read(self):
+        (Path(self.root) / "dynamic/bad.yml").write_bytes(b"\xff\xfe")
+        self.assertIn("bad.yml isn't UTF-8", self.script(edge_certs.READ)[0])
+        (Path(self.root) / "dynamic/bad.yml").unlink()
+        shutil.rmtree(Path(self.root) / "dynamic")
+        self.assertRegex(self.script(edge_certs.READ)[0], "can't read .*/dynamic ")
 
     def test_a_stopped_edge_stays_stopped(self):
         order = self.order()

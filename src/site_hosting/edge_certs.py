@@ -45,13 +45,25 @@ def container():
     return json.loads(docker("inspect", ids[0]))[0]
 
 def routes():
-    if not Path("dynamic").is_dir():
-        sys.exit(f"no {root}/dynamic")
-    return {
-        str(path): path.read_text("utf-8")
-        for path in sorted(Path("dynamic").rglob("*"))
-        if path.suffix.lower() in (".yml", ".yaml", ".toml") and path.is_file()  # as Traefik: extra.YML too
-    }
+    # A folder or a file that can't be read could hold a route, so it ends the command. Path.rglob would skip the folder.
+    found = {}
+    def read(folder):
+        with os.scandir(folder) as items:
+            for item in sorted(items, key=lambda each: each.name):
+                if item.is_dir(follow_symlinks=False):  # as Traefik, which doesn't follow a link to a folder
+                    read(item.path)
+                elif Path(item.name).suffix.lower() in (".yml", ".yaml", ".toml"):  # as Traefik: extra.YML too
+                    path = Path(item.path)
+                    try:
+                        found[path.as_posix()] = path.read_text("utf-8")
+                    except UnicodeDecodeError:
+                        sys.exit(f"{root}/{path} isn't UTF-8, so it can't be told which certificates its routes use")
+    try:
+        read("dynamic")
+    except OSError as error:
+        sys.exit(f"can't read {root}/{error.filename} ({error.strerror}), so it can't be told which certificates its "
+                 "routes use")
+    return found
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()

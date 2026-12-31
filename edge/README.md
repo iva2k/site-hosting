@@ -432,6 +432,7 @@ site-hosting edge certs prune user@edge-host   # shows the unused ones, asks, th
   and `-p` are as for `edge deploy`, and with `--servers` only a server of that list is allowed. It needs key login, and on the server `python3`, `openssl` and access to Docker.
 - It reads every file in the edge's `dynamic/` folder, also those that other tools put there. A router with a resolver
   uses that resolver's certificates. One without a resolver uses any that covers its name, such as a wildcard.
+  It stops when it can't list a folder there or read a file, and names it: use an account that may read them all.
 - In `routes.yml`, which the deploy writes, the `domains` of a catch-all say which names it is for. Another name that
   only its pattern matches is not in use: no router asks for its certificate.
 - A store that no resolver in Traefik's settings reads is not in use either.
