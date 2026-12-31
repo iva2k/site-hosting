@@ -4,6 +4,7 @@ import os
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -161,6 +162,19 @@ class Certs(unittest.TestCase):
         ):
             with self.subTest(why):
                 self.assertIn(why, "; ".join(unused(args=flags)[1]))
+
+    def test_long_rules(self):
+        """Neither is worked out by trying combinations."""
+        many = " || ".join(f"PathPrefix(`/{n}`)" for n in range(200))
+        start = time.perf_counter()
+        for rule in (many, f"Host(`o.test`) && ({many})"):
+            names, unclear = unused(item("gone.test"), tool=router(rule))
+            self.assertEqual((names, len(unclear)), (["gone.test"], 1))
+        hosts = " || ".join(f"Host(`h{n}.test`)" for n in range(200))
+        paths = "Host(`gone.test`)" + " && ".join(["", *(f"PathPrefix(`/{n}`)" for n in range(200))])
+        self.assertEqual(unused(item("h199.test"), tool=router(hosts)), ([], []))
+        self.assertEqual(unused(item("gone.test"), tool=router(paths)), ([], []))
+        self.assertLess(time.perf_counter() - start, 5)
 
     def test_generated_files(self):
         """All that the deploy writes is understood: resolvers, servers, the fallback and passed-on checks."""
