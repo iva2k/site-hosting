@@ -296,6 +296,8 @@ A client that runs a docker-mailserver hub with tools of its own brings them in.
 
 * [x] 126 | P4 | [BUG] Accept `mail alias del` as well as `mail alias delete`. #### Review of [#117], 2026-1230. The requested `mail alias del alerts@example.test reader@example.test` exits 2 at argument parsing. Only `delete` is registered in `src/site_hosting/cli.py`. Keep the documented spelling and test both through the parser. Each must remove only the named copy and refuse to remove the mailbox's own address. RESULT 2026-1230: `del` is an alias of `delete` for `mail alias`, and the docs name both. / Checked: a unit test runs both words through the parser: each removes only the named copy, and refuses the mailbox's own address. |
 
+* [ ] 127 | P2 | [BUG] Keep mailbox copies from looping when a tagged alias matches only some mail. #### Review of [#125], 2026-1230. Reproduced on docker-mailserver 17.0.0 with three mailboxes at example.test. Add alerts -> reader, alerts+tag -> third, then reader -> alerts+tag, as accepted in `test_loops`. Plain alerts reaches all three, but alerts+other fails because Postfix expands reader+other to alerts+tag+other and keeps adding tags. Then `mail alias del alerts+tag@example.test third@example.test` succeeds and even plain alerts fails with "unreasonable virtual_alias_maps result". / `mail_check.looping()` tests listed keys only. `mail_hub.alias()` checks additions only. Validate the proposed routes for both additions and removals, including the way Postfix carries an unmatched tag through a copy. Keep safe explicit tagged aliases working. Check both failures on a throwaway hub, starting the deletion case with the existing three lines. A refused change must leave the file intact, and removing the offending copy must still work. |
+
 ### [Sprint19 2026-1230] [TO_REVIEW 120] The edge on one server, websites on another
 
 Asked 2026-12-29 by the user. Today the edge and Apache share a server: one `apache.url` serves all domains, and it is on the loopback address. With them apart, a break-in at a website doesn't reach the server that receives all traffic and holds the certificates. Several web servers for one site (load balancing) are not part of this, but the config must not stand in its way. This sprint and the mail part don't wait for each other. When sites move, names leave the edge, so the certificate cleanup ([#095]) is here too.
@@ -330,4 +332,4 @@ Asked 2026-12-29 by the user. Today the edge and Apache share a server: one `apa
 
 ### [Bugs]
 
-* [ ] 127 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 128 | P5 | _next_id: duplicate this line for a new task and bump this id |
