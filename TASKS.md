@@ -288,6 +288,10 @@ A client that runs a docker-mailserver hub with tools of its own brings them in.
 
 ## Todo
 
+### [Sprint] Mail: copies of a mailbox's mail
+
+* [ ] 117 | P3 | [FEATURE] Let an alias send a mailbox's mail to another mailbox too. #### Asked 2026-12-30 by the user. A mailbox that only a program logs in to, such as a server's own sender, also receives the bounces of what it sends, and nobody reads them there. / Today `alias()` in `src/site_hosting/mail_hub.py` refuses it with "is a mailbox", and so does docker-mailserver's own `setup`. The hub already writes one such line itself: `self_alias()` adds "ADDRESS ADDRESS", which keeps a mailbox's mail out of a catch-all. / Build: `mail alias add <mailbox> <other>` adds the target to that line and keeps the mailbox's own address in it, so the mailbox still gets its mail. `mail alias del <mailbox> <other>` takes only that target out again, and the own address still can't be deleted. The target must be in one of the hub's domains, as for other aliases. Refuse a loop between two mailboxes. `mail alias list` shows the extra targets. / Settle first: an alias also lets its target's login send as that address. Find out whether that holds here too, then prevent it or say so in the docs. / Look at what else reads or changes these lines: `mail mailbox add` and `delete`, and `mail check`. / Docs: "Mailboxes and aliases" in `docs/mail-setup.md`. / Check: unit tests, and on a throwaway hub a message to the first mailbox arrives in both, also when the domain has a catch-all. |
+
 ### [Sprint] The edge on one server, websites on another
 
 Asked 2026-12-29 by the user. Today the edge and Apache share a server: one `apache.url` serves all domains, and it is on the loopback address. With them apart, a break-in at a website doesn't reach the server that receives all traffic and holds the certificates. Several web servers for one site (load balancing) are not part of this, but the config must not stand in its way. This sprint and the mail part don't wait for each other. When sites move, names leave the edge, so the certificate cleanup ([#095]) is here too.
@@ -308,4 +312,4 @@ Asked 2026-12-29 by the user. Today the edge and Apache share a server: one `apa
 
 ### [Bugs]
 
-* [ ] 117 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 118 | P5 | _next_id: duplicate this line for a new task and bump this id |
