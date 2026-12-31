@@ -486,6 +486,7 @@ def build_apache_routers_yaml(
         groups.setdefault(key, []).append(entry)
 
     blocks: list[str] = []
+    router_ids: set[str] = set()
     multi = len(resolvers) > 1
     for (service, name, priority), entries in groups.items():
         bases = [e["main"] for e in entries]
@@ -493,6 +494,11 @@ def build_apache_routers_yaml(
         router_id = name.replace("le-", f"{service}-", 1) if multi else service
         if priority > 2:
             router_id += f"-over-{priority - 2}"
+        # A server can be called w-over-1, next to a server w. In YAML the second of two equal names wins.
+        base, number = router_id, 2
+        while router_id in router_ids:
+            router_id, number = f"{base}-{number}", number + 1
+        router_ids.add(router_id)
         where = "host-side Apache" if service == "apache" else f"Apache on {service.removeprefix('web-')}"
         # tls.domains entries carry the SANs from each entry, with the
         # mode-appropriate auto-SAN (www. for http-01, *. for dns-01).

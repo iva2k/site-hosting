@@ -5,6 +5,7 @@ import ast
 import contextlib
 import difflib
 import io
+import re
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -134,7 +135,33 @@ domains:
             data["services"]["web-web2"]["loadBalancer"]["servers"], [{"url": "http://192.0.2.20:8880"}]
         )
 
-        # Unknown hosts follow the default domain to its server.
+        # Server names that look like the end of another router's name.
+        text = """servers:
+  both: {host: both.test, parts: [edge, web], address: 192.0.2.1}
+  w: {host: w.test, parts: [web], address: 192.0.2.10}
+  w-over-1: {host: w1.test, parts: [web], address: 192.0.2.11}
+  w-over-1-2: {host: w2.test, parts: [web], address: 192.0.2.12}
+domains:
+  - {name: a.test, web: both}
+  - {name: sub.a.test, web: w}
+  - {name: b.test, web: w-over-1}
+  - {name: c.test, web: w-over-1-2}
+"""
+        routes = self.routes(text)
+        keys = re.findall(r"(?m)^    ([\w-]+):$", routes.partition("\n  services:")[0])
+        self.assertEqual(len(keys), len(set(keys)), keys)
+        routers = yaml.safe_load(routes)["http"]["routers"].values()
+        served = {item["main"]: r["service"] for r in routers for item in r["tls"].get("domains", ())}
+        wanted = {"a.test": "apache", "sub.a.test": "web-w", "b.test": "web-w-over-1", "c.test": "web-w-over-1-2"}
+        self.assertEqual(served, wanted)
+
+    def test_default_domain_that_moved(self):
+        text = """servers:
+  both: {host: both.test, parts: [edge, web], address: 192.0.2.1}
+  web1: {host: web1.test, parts: [web], address: 192.0.2.10}
+domains:
+  - {name: c.test, web: both}
+"""
         data = yaml.safe_load(
             self.routes(text.replace("c.test, web: both", "c.test, web: web1"), default="c.test")
         )
