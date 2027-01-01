@@ -212,8 +212,14 @@ Site repos call `@v1`. Moving that tag changes the workflows for every caller on
 Breaking changes, such as removing an input, get `v2`. Each site switches when its caller is updated.
 
 1. Push a branch and open a pull request against `main`. Merge after **Lint** and **Test** pass.
-   The [main ruleset](.github/rulesets/main.json) requires both checks on an up-to-date pull request,
-   requires zero approvals and blocks force pushes once enabled. A push to `main` runs both checks again.
+   The [main ruleset](.github/rulesets/main.json) requires both checks on an up-to-date pull request
+   and zero approvals. Once applied, the admin bypass covers **every rule in that ruleset**.
+   GitHub cannot limit that bypass to particular files. The local pre-push hook checks each commit,
+   but a client can skip it. The separate [history ruleset](.github/rulesets/history.json) blocks
+   force pushes and deletion of `main` even for admins.
+   Pull requests always run CI. Pushes to `main` skip CI only for changes confined to the root
+   `TASKS.md`, `DONE_TASKS.md` and `CHANGELOG.md`. A release still runs every check and tags the
+   tested commit if `main` advances only through backlog commits during the run.
 2. Before the first release of the composite actions, CI compares both reusable workflows and
    `.github/actions/` with the commit tested by the dummy site in [#019]. If they differ, pin
    **both** dummy callers to the candidate's full SHA. Verify the upload from a subdirectory and

@@ -4,6 +4,10 @@ on:
   pull_request:
   push:
     branches: [main]
+    paths-ignore:
+      - TASKS.md
+      - DONE_TASKS.md
+      - CHANGELOG.md
   workflow_dispatch:
     inputs:
       target:

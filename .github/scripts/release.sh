@@ -41,7 +41,13 @@ tag=refs/tags/v1
 # Refuse stale runs even if Git would consider the push already up to date.
 refs=$(git ls-remote --refs origin refs/heads/main "$tag")
 grep -Fxq "$OLD_V1"$'\t'"$tag" <<< "$refs" || fail "v1 moved during the run. Review it before retrying."
-grep -Fxq "$GITHUB_SHA"$'\trefs/heads/main' <<< "$refs" || fail "main moved during the run. Test the new head."
+if ! grep -Fxq "$GITHUB_SHA"$'\trefs/heads/main' <<< "$refs"; then
+  git fetch --no-tags origin refs/heads/main || fail "Cannot fetch the new main."
+  main=$(git rev-parse --verify FETCH_HEAD)
+  bash "$(dirname "$0")/backlog-only.sh" "$GITHUB_SHA" "$main" ||
+    fail "main moved during the run. Test the new head."
+  echo "- New main with backlog changes only: $main" >> "$GITHUB_STEP_SUMMARY"
+fi
 version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' pyproject.toml)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Invalid package version"
 release="v$version"
