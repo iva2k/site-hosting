@@ -185,6 +185,12 @@ Install ShellCheck and actionlint on PATH. Run `./poe` for the available tasks, 
 `./poe test` for unit tests, and `./poe local-ci` for the full suite (requires Docker Compose and Bash).
 No activation is needed. In cmd use `.\poe`.
 
+With an admin login in `gh`, run `./poe github-settings --check` to compare the repository's
+[rulesets](.github/rulesets) and [deployment environments](.github/environments.json) with GitHub.
+Omit `--check` to review and confirm changes. A ruleset file manages the entire named ruleset.
+Unlisted rulesets, environments, reviewers and deployment branches are reported and kept.
+The command exits nonzero while differences remain, including extras.
+
 ## Testing
 
 Run `python tests/run.py` with Python 3 and Docker Compose on Linux or Windows with Docker Desktop set to Linux containers. The first run downloads the images and builds an Ubuntu client and server. The suite generates a starter site, deploys it twice through SSH, and checks HTTPS through Traefik and Apache. It also tests failed uploads, retries and errors. No server credentials or public DNS records are needed.

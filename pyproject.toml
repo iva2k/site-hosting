@@ -79,10 +79,10 @@ type = "virtualenv"
 location = ".venv"
 
 [tool.poe.tasks]
-format = {cmd = "ruff format src tests", help = "Format Python sources"}
-format-check = {cmd = "ruff format --check src tests", help = "Check formatting without writing"}
+format = {cmd = "ruff format src tests devtools", help = "Format Python sources"}
+format-check = {cmd = "ruff format --check src tests devtools", help = "Check formatting without writing"}
 lint = {sequence = ["ruff", "scripts"], help = "Run Ruff, ShellCheck and actionlint"}
-ruff = {cmd = "ruff check src edge/deploy.py examples/starter/new-site.py tests hatch_build.py", help = "Lint Python"}
+ruff = {cmd = "ruff check src edge/deploy.py examples/starter/new-site.py tests devtools hatch_build.py", help = "Lint Python"}
 scripts = {cmd = "python tests/lint.py", help = "Lint shell scripts and workflows"}
 typecheck = {cmd = "mypy src", help = "Check Python types"}
 check = {sequence = ["format-check", "lint", "typecheck"], help = "Check formatting, lint and types"}
@@ -93,3 +93,4 @@ local-ci = {sequence = ["check", "test", "build", "wheel", "release-test", "test
 wheel = {cmd = "python tests/wheel.py", help = "Install and exercise the wheel in a clean environment"}
 release-test = {cmd = "bash tests/release.sh", help = "Exercise release guards on a temporary Git remote"}
 release-watch = {cmd = "bash .github/scripts/watch-release.sh", help = "Watch an existing release by run URL or ID"}
+github-settings = {cmd = "python devtools/github_settings.py", help = "Compare and apply GitHub settings (--check for read-only)"}
