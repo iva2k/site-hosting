@@ -148,6 +148,7 @@ sudo site-hosting mail mailbox delete you@example.com       # keeps its mail; --
 sudo site-hosting mail mailbox list
 sudo site-hosting mail alias add info@example.com you@example.com
 sudo site-hosting mail alias add @example.net mail@example.com
+sudo site-hosting mail alias add server@example.com you@example.com    # a copy, when server@ is a mailbox
 sudo site-hosting mail alias list
 ```
 
@@ -157,7 +158,14 @@ sudo site-hosting mail alias list
 - A receive-only alias needs its catch-all by hand, as `@example.net` above.
 - An alias can deliver only to a domain where the hub already has a mailbox or alias. Forwarding outside the hub
   keeps the original sender, who has no relay here. `mail check` lists existing aliases with outside targets.
-- A login sends only as its own address and its aliases, not as every address of the catch-all.
+- **A copy of a mailbox's mail:** when the alias is a mailbox, it keeps its mail and the other one gets a copy. Use it for
+  a mailbox that only a program logs in to, so that someone reads the bounces. `mail alias delete` (or `del`) ends the copies, and
+  so does deleting either mailbox. An alias that would lead back to itself is refused.
+  That counts tags too: mail to `server+tag@` goes to a line of its own if there is one, else to the targets of
+  `server@` with the tag added. No change may stop mail that arrives today:
+  a copy or a deletion after which it would go round without end is refused as well.
+- A login sends only as its own address and its aliases, not as every address of the catch-all. A mailbox that gets
+  copies counts as an alias here: its login can also send as the mailbox that it gets them from.
 
 **Mail apps:** IMAP `imap.example.com` port 993 with SSL/TLS. SMTP `smtp.example.com` port 465 with SSL/TLS, or 587 with
 STARTTLS. The user name is the whole address. Most apps guess these names from the address. `mail.example.com` works for

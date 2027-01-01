@@ -132,14 +132,16 @@ def plan(inventory: Inventory, d: Domain):
             raise ValueError("sudo a2enmod headers deflate remoteip")
     if not SHARED.is_file():
         raise ValueError("install the shared Apache settings: site-hosting apply-conf --shared")
-    addresses = set(output("hostname", "-I").split()) | {"127.0.0.1", "::1"}
+    here, edge = inventory.server["host"], inventory.edge_host(d)
+    # With the edge on another server, a name that leads here would go around it.
+    addresses = set(output("hostname", "-I").split()) | {"127.0.0.1", "::1"} if edge == here else set()
     for member in inventory.group(d):
         for name in member.names:
             ips = {a[4][0] for a in socket.getaddrinfo(name, 443, type=socket.SOCK_STREAM)}
             if not ips or not ips.issubset(addresses):
                 # A public address may be forwarded through a NAT gateway.
-                if not ips.issubset({a[4][0] for a in socket.getaddrinfo(inventory.server["host"], 22)}):
-                    raise ValueError(f"check DNS for {name}: expected this server")
+                if not ips.issubset({a[4][0] for a in socket.getaddrinfo(edge, 443)}):
+                    raise ValueError(f"check DNS for {name}: expected {'this server' if edge == here else edge}")
             request(name)
     print(
         "Verify repository creation or push rights for",
@@ -186,6 +188,7 @@ def session():
 
 
 def starter(inventory, d, folder, notes):
+    listen = inventory.listen(next(iter(inventory.servers)))
     args = [
         sys.executable,
         resource("examples/starter/new-site.py"),
@@ -199,6 +202,7 @@ def starter(inventory, d, folder, notes):
         "--canonical",
         d.site["canonical"],
         "--no-launch-tasks",
+        *(["--port", str(listen[1])] if listen else []),
     ]
     for item in inventory.group(d):
         if item != d:

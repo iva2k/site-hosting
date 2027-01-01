@@ -45,6 +45,39 @@ parking vhost on a different port, pass `--port` explicitly. Changing the port k
 The managed parking vhost answers on the new port and on every marked loopback listener until you
 [remove the old listener](#change-the-apache-port).
 
+#### An edge on another server
+
+When the inventory gives a web server an `address` ([Websites on other servers](../edge/README.md#websites-on-other-servers)),
+`site-hosting server install NAME --config FILE` makes Apache listen there too, and lets in only the edges, by their
+`address`. On the server itself:
+
+```bash
+sudo site-hosting apache install --config sites.yaml
+sudo site-hosting apache install --address 192.0.2.10 --edge 192.0.2.1   # the same without an inventory
+sudo site-hosting apache install --address 127.0.0.1                     # back to an edge on this server
+```
+
+When the inventory puts the edge on the web server itself, `server install NAME --config FILE` and
+`edge deploy --sites FILE` end the access from elsewhere too.
+
+It writes `/etc/apache2/conf-enabled/site-hosting-edge.conf` and records both addresses, so later installs keep them.
+Loopback stays open for `apache test`.
+
+- Any other machine gets 403, whatever a site's vhost allows. For the edge, the sites' own rules stay as they are. A vhost
+  that only redirects still answers with its redirect.
+- Open the port in the firewall for the edge alone, as `site-hosting needs` lists it: that also stops the
+  connection itself. Keep the port below 1024. A site that `add` creates gets it in its
+  vhosts (`<VirtualHost *:880>`); change it yourself in the vhosts of sites that exist already.
+- Apache takes the visitor's address from the edges alone. That is in the [shared settings](#shared-settings), so install
+  them again after an update from a release before 1.5.0: `site-hosting apply-conf --shared`.
+- The address must exist when Apache starts, or Apache doesn't start. If it belongs to a VPN, order the services: for
+  WireGuard, `sudo systemctl edit apache2` with `[Unit]`, `After=wg-quick@wg0.service` and
+  `Wants=wg-quick@wg0.service`.
+- After you add or move an edge, or change an address, run the install again on each web server before you deploy the edge.
+
+`plan`, `add`, `apply-conf`, `new-key` and `check` run on the web server, where the files are. GitHub deploys to its `host`.
+DNS leads to the edge's `host`, so `plan` expects that one, and `check` sees the edge's certificate.
+
 #### Parking pages
 
 The packaged parking vhost serves the reserved name on every path except `/robots.txt`, which

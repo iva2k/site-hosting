@@ -12,6 +12,7 @@ from pathlib import Path
 from . import (
     agents,
     apache,
+    edge_certs,
     edge_needs,
     login,
     mail_config,
@@ -55,7 +56,11 @@ def install(options) -> int:
         if inventory.single and options.name not in (server["host"], server["ssh"]):
             raise ValueError(f"no server {options.name} in the inventory. It has {server['ssh']}")
     name = next(key for key, value in inventory.servers.items() if value is server)
-    steps = [web_step()] if inventory.has(name, "web") else []
+    listen = inventory.listen(name)
+    if listen:
+        steps = [web_step(f"127.0.0.1:{listen[1]}", listen[0], inventory.edges())]
+    else:
+        steps = [web_step(address="127.0.0.1")] if inventory.has(name, "web") else []
     if inventory.has(name, "mail"):
         steps.append(mail_config.mail_step())
     with session(server["ssh"], options.identity, options.port) as login:
@@ -91,6 +96,8 @@ def run() -> int:
     if args[:2] in (["edge", "deploy"], ["edge", "diff"]):
         sys.argv = ["site-hosting edge " + args[1], *args[2:]]
         return edge(diff_only=args[1] == "diff")
+    if args[:2] == ["edge", "certs"]:
+        return edge_certs.main(args[2:])
     parser = argparse.ArgumentParser(prog="site-hosting", description=__doc__)
     parser.add_argument("--version", action="version", version=version_label())
     commands = parser.add_subparsers(required=True, dest="command")
@@ -98,6 +105,7 @@ def run() -> int:
     sub = traefik.add_subparsers(required=True)
     sub.add_parser("diff", help="Compare rendered files with the live edge")
     sub.add_parser("deploy", help="Render or deploy the edge")
+    sub.add_parser("certs", help="List the edge's certificates, or remove unused ones (certs prune)")
     sites = commands.add_parser("sites", help="List sites and aliases")
     sites.add_argument("--config", default=DEFAULT, help="inventory file or - for stdin")
     health = commands.add_parser("check", help="Check HTTPS, Apache and deployed content")
@@ -156,9 +164,22 @@ def run() -> int:
         action.add_argument(
             "--reinstall",
             nargs="*",
-            choices=("ports.conf", "status.conf", "000-parking.conf", "index.html", "robots.txt"),
+            choices=(
+                "ports.conf",
+                "status.conf",
+                "000-parking.conf",
+                "index.html",
+                "robots.txt",
+                apache.EDGE.name,
+            ),
             help="replace changed files by name (omit names for all settings, keeping a custom page)",
         )
+        action.add_argument(
+            "--address",
+            metavar="IP",
+            help="listen here too, for an edge on another server (127.0.0.1: no longer; --config has it)",
+        )
+        action.add_argument("--edge", nargs="+", metavar="IP", help="with --address: the only machines let in")
         action.add_argument("--restart", action="store_true", help=argparse.SUPPRESS)
     hub = commands.add_parser("mail", help="Run the mail hub, on the mail server")
     actions = hub.add_subparsers(dest="action", required=True)
@@ -195,7 +216,7 @@ def run() -> int:
     others = actions.add_parser("alias", help="Manage aliases").add_subparsers(dest="do", required=True)
     others.add_parser("list")
     for name in ("add", "delete"):
-        action = others.add_parser(name)
+        action = others.add_parser(name, aliases=["del"] if name == "delete" else [])
         action.add_argument("alias", help="an address, or @domain for all its other addresses")
         action.add_argument("address", help="where the mail goes")
     senders = actions.add_parser(

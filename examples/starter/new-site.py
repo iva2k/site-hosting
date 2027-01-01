@@ -61,6 +61,8 @@ def site_values(args: argparse.Namespace) -> dict[str, str]:
             raise SystemExit(
                 f'--name and --description go into HTML as they are: leave out < > " & \\ {{ }} and `: {text}'
             )
+    if not 0 < args.port <= 65535:
+        raise SystemExit(f"not a port: {args.port}")
     canonical = args.domain if args.canonical == "apex" else f"www.{args.domain}"
     no_www = set(args.no_www)
     if args.domain in no_www:
@@ -73,6 +75,7 @@ def site_values(args: argparse.Namespace) -> dict[str, str]:
     in_folder = site_root != "."
     return {
         "domain": args.domain,
+        "port": str(args.port),
         "canonical": canonical,
         "site_name": args.name or args.domain,
         "initial": (args.name or args.domain)[0].upper(),
@@ -127,6 +130,9 @@ def main() -> int:
     )
     ap.add_argument(
         "--skip-existing", action="store_true", help="keep files that already exist instead of stopping"
+    )
+    ap.add_argument(
+        "--port", type=int, default=880, help="the port where the server's Apache answers the edge (default: 880)"
     )
     ap.add_argument("--no-www", action="append", default=[], metavar="DOMAIN", help="omit www for this domain")
     ap.add_argument("--no-launch-tasks", action="store_true", help="keep only content and HSTS tasks")

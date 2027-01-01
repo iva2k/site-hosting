@@ -1,8 +1,8 @@
 # Architecture
 
 Status: decided on 2026-12-29 ([#097]). [#103] to [#105] bring in the core, the parts edge and web, and the inventory
-with several servers. [#098] brings in the mail part, and [#106] its certificates. `address` and `port` of a web
-server come with [#100], and until then the inventory refuses them as unknown.
+with several servers. [#098] brings in the mail part, and [#106] its certificates. [#100] lets the edge send each
+domain to the server that has its website.
 
 A domain usually needs a website and mail, often on different servers. The package has three parts, and each server
 installs only the ones it needs and holds only their secrets.
@@ -52,11 +52,12 @@ servers:
     host: example.com # where GitHub or the operator reaches it by SSH, as today
     ssh: router
     parts: [edge]
+    address: 192.0.2.1 # where its requests to the other servers come from
   web1:
     host: web1.example.com
     parts: [web]
     address: 192.0.2.10 # where the edge reaches Apache; not needed when edge and web share a server
-    port: 880
+    port: 880 # the default
   mail1:
     host: mail1.example.com
     parts: [mail]
@@ -94,6 +95,11 @@ relays:
 
 - `web` and `edge` sit on the domain, not in `site`, because a parked domain needs a server too. An alias has its
   primary domain's servers.
+- `address` is a server's IPv4 address on the network between the edge and the web servers. A web server with one needs an
+  edge with one too. On a server that has both parts, Apache stays on loopback, for its own edge alone, and `apache.url`
+  in the edge config names its port.
+- The edge talks plain HTTP to a web server, so that network must be private: a LAN, a provider's private network or a
+  VPN such as WireGuard. Never use a public address.
 - A relay can have a `sender`, the only address that it sends as. The hub then rewrites the sender, so only `accounts`
   can use it. [mail-setup.md](mail-setup.md) explains every field.
 - `certificate` instead of `acme` shows one certificate from the store of an edge on the same server, as hubs did before.
@@ -125,7 +131,8 @@ relays:
 
 - An address record names a server, since the package doesn't know public addresses. `A` stands for `AAAA` too, where the
   server has IPv6. In an inventory with a single `server`, its name is `server`.
-- `from` is `any`, or `edge` for a port that only the edge's server needs to reach.
+- `from` is `any`, or `edge` for a port that only the edge's server needs to reach. Apache on a server without an edge
+  refuses everyone else too.
 - Port 22 stands for the server's SSH port, which GitHub uses to deploy sites.
 - The DKIM and return-path records come from the relay, which makes them up. `mail check` reads them from its API and
   shows them; without an API the operator copies them.
@@ -141,16 +148,16 @@ No command is renamed, and none gets a second name.
 | | Install | Show changes | Check |
 | --- | --- | --- | --- |
 | Server | `server install NAME` (new) | asks before each change | `server status` |
-| edge | `edge deploy` | `edge diff` | `check --only cert,names` |
+| edge | `edge deploy`, `edge certs prune` | `edge diff` | `check --only cert,names`, `edge certs` |
 | web | `apache install` | `apache status` | `apache test`, `check` |
 | mail | `mail install` | `mail status` | `mail check` |
 
 - `server install NAME --config FILE` runs from the workstation. It installs the packages and the checkout for the parts
   that the inventory gives that server. On a server with web it installs Apache's settings too.
 - `edge deploy` still does the server step first on a server that has both edge and web, so a deploy there stays one
-  command. On a server without web it leaves Apache alone. The edge can
-  send its domains to one Apache only, until [#100]: its own, or the one that `apache.url` in the edge config names. It
-  refuses anything else.
+  command. On a server without web it leaves Apache alone. The edge sends each domain to the Apache on its own server, or
+  to the `address` of the server that has the website. Without an `address`, `apache.url` in the edge config can name
+  one other server for all domains.
 - The mail commands run on the mail server with sudo, as `apache` does. Beside those above: `mail certs`,
   `mail mailbox` and `mail alias`.
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import sys
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ RELAY_APIS = ("smtp2go",)
 ADDRESS = r"[a-z0-9._%+-]+@" + DOMAIN
 SECRET_NAME = r"[a-z0-9][a-z0-9_.-]*"
 NOT_TEXT = "domains server servers parts site www mail relays accounts certificate acme port max_domains".split()
+APACHE_PORT = 880  # below 1024, so that only root can take it while Apache is stopped
 ONLY = "server"  # the name of the server in an inventory with a single server
 
 
@@ -93,6 +95,7 @@ class Inventory:
     single: bool = True  # written with one "server", which has every part and any SSH name
     mail: dict | None = None  # the hub: its server, host, accounts and so on
     relays: dict[str, dict] = field(default_factory=dict)
+    all_servers: dict[str, dict] = field(default_factory=dict)  # also after narrow
 
     @property
     def server(self) -> dict:
@@ -104,6 +107,22 @@ class Inventory:
         if part == "mail":
             return self.mail is not None and self.mail["server"] == name
         return self.single or part in self.servers[name]["parts"]
+
+    def listen(self, name: str) -> tuple[str, int] | None:
+        """Where a server's Apache answers the edges on other servers. None: only an edge of its own."""
+        server = self.all_servers[name]
+        if self.single or "address" not in server or "edge" in server["parts"]:
+            return None
+        return server["address"], server["port"]
+
+    def edges(self) -> list[str]:
+        """The addresses from which edges send requests to the Apache of another server."""
+        servers = self.all_servers.values()
+        return sorted(s["address"] for s in servers if "address" in s and "edge" in s["parts"])
+
+    def edge_host(self, domain: Domain) -> str:
+        """The host that a domain's names must lead to."""
+        return self.all_servers[domain.edge_server]["host"] if domain.edge_server else self.server["host"]
 
     def named(self, name: str) -> str:
         """The server with this name or SSH alias."""
@@ -134,7 +153,7 @@ class Inventory:
             for name, domain in self.domains.items()
             if (domain.web_server if part == "web" else domain.edge_server) == key
         }
-        return Inventory({key: self.servers[key]}, domains, self.raw, single=False)
+        return Inventory({key: self.servers[key]}, domains, self.raw, single=False, all_servers=self.all_servers)
 
     def primary(self, name):
         if name not in self.domains:
@@ -180,6 +199,26 @@ def parse_server(server: Fields, parts=PARTS):
         server.fail("directory")
 
 
+def parse_address(server: Fields, parts) -> None:
+    """Where the edge and the Apache of another server meet, on the network between the two."""
+    if "address" in server:
+        if not {"edge", "web"} & set(parts):
+            server.fail("address", "only for a server with edge or web")
+        try:
+            address = ipaddress.IPv4Address(server["address"])
+        except ValueError:
+            address = None
+        if not address or address.is_loopback or address.is_unspecified or address.is_multicast:
+            server.fail("address", "expected the IPv4 address where the other server reaches this one")
+    if "port" in server:
+        if "address" not in server or "edge" in parts:
+            server.fail("port", "only for a server with web and an address, and without edge")
+        if type(server["port"]) is not int or not 0 < server["port"] <= 65535:
+            server.fail("port", "expected a number")
+    elif "address" in server and "edge" not in parts:
+        server["port"] = APACHE_PORT
+
+
 def parse_servers(data: Fields) -> dict[str, dict]:
     fields = "host ssh directory edge_dir parking"
     if "servers" not in data:
@@ -200,7 +239,7 @@ def parse_servers(data: Fields) -> dict[str, dict]:
             servers.fail(name, "malformed server name")
         if not isinstance(server, Fields):
             servers.fail(name, "expected a mapping")
-        server.validate(fields + " parts", "host parts")
+        server.validate(fields + " parts address port", "host parts")
         parts = server["parts"]
         if (
             not isinstance(parts, list)
@@ -210,6 +249,7 @@ def parse_servers(data: Fields) -> dict[str, dict]:
         ):
             server.fail("parts", f"expected a list of {', '.join(PARTS)}")
         parse_server(server, parts)
+        parse_address(server, parts)
         if aliases.intersection((name, server["ssh"])):
             servers.fail(name, "another server has this name or ssh")
         aliases.update((name, server["ssh"]))
@@ -437,7 +477,12 @@ def parse(raw: str) -> Inventory:
             domains[row["name"]].web_server = domains[alias].web_server
             domains[row["name"]].edge_server = domains[alias].edge_server
     check_limits(domains, relays)
-    return Inventory(servers, domains, raw, "server" in data, mail, dict(relays))
+    inventory = Inventory(servers, domains, raw, "server" in data, mail, dict(relays), servers)
+    for domain in domains.values():
+        web, edge = domain.web_server, domain.edge_server
+        if web and edge and inventory.listen(web) and "address" not in servers[edge]:
+            data["servers"].fail(edge, f"needs an address too: {web} answers only the edges it knows by address")
+    return inventory
 
 
 def load(path: str) -> Inventory:

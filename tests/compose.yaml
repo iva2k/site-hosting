@@ -33,10 +33,42 @@ services:
     command: sleep infinity
     volumes:
       - credentials:/credentials:ro
+      - pair:/pair
     environment:
       CURL_CA_BUNDLE: /credentials/ca.pem
       NO_PROXY: "*"
+  # The edge and the websites on servers of their own: tests/pair.sh.
+  router:
+    image: ${COMPOSE_PROJECT_NAME}-ubuntu
+    command: bash -c 'mkdir -p /edge/dynamic && exec sleep infinity'
+    healthcheck:
+      test: ["CMD", "test", "-d", "/edge/dynamic"]
+      interval: 1s
+    volumes:
+      - pair-edge:/edge
+      - pair:/pair
+    networks:
+      default:
+        aliases: [apart.test, www.apart.test, parked.test]
+  router-traefik:
+    image: traefik:v3.8.3
+    network_mode: service:router
+    depends_on:
+      router:
+        condition: service_healthy
+    volumes:
+      - pair-edge:/edge:ro
+    command:
+      - --entrypoints.websecure.address=:443
+      - --providers.file.directory=/edge/dynamic
+  web1:
+    image: ${COMPOSE_PROJECT_NAME}-ubuntu
+    command: sleep infinity
+    volumes:
+      - pair:/pair
 
 volumes:
   edge:
   credentials:
+  pair:
+  pair-edge:

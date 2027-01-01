@@ -5,10 +5,10 @@ server:
   edge_dir: ~/site-edge
   # parking: welcome  # welcome.html for unknown and parked names
 # With several servers, write this instead of server. A domain then names its server with web: or edge: where several
-# have the part.
+# have the part. The edge reaches another server's websites at its address, over plain HTTP: use a private network.
 # servers:
-#   main: {host: example.com, ssh: example, parts: [edge, web]}
-#   web1: {host: web1.example.com, parts: [web]}
+#   main: {host: example.com, ssh: example, parts: [edge, web], address: 192.0.2.1}
+#   web1: {host: web1.example.com, parts: [web], address: 192.0.2.10, port: 880}
 domains:
   - name: example.com
     tls_mode: http-01

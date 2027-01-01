@@ -31,7 +31,8 @@ each command that needs it. A command never guesses names, so `site-hosting apac
 With several servers, write `servers` instead of `server`: a name for each, with the same fields and its `parts`, `edge`
 (Traefik), `web` (Apache) and `mail`. Where several servers have a part, a domain says which it uses with `web: NAME` or
 `edge: NAME`. An alias has its primary domain's servers. [docs/architecture.md](docs/architecture.md#the-inventory)
-shows an example. A command that runs on one of several web servers takes `--as NAME`; `--server` passes it on.
+shows an example. When the edge and a website are on different servers, give both an `address` on a private network
+between them. A command that runs on one of several web servers takes `--as NAME`; `--server` passes it on.
 `site-hosting server install NAME` sets up one server for its parts, and `site-hosting needs` lists the ports and DNS
 records they need. See [Once per server](docs/server-setup.md#once-per-server).
 Use `alias_of` for redirects and `www: false` for a single hostname.

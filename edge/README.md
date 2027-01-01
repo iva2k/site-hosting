@@ -9,6 +9,17 @@ Use `--servers FILE` or `--servers -` for JSON in the servers.json format, for e
 or omit it for the group. Explicit command-line settings take precedence. Supplying the
 records implies `--no-record`, which also works alone to suppress updates to servers.json.
 
+## Websites on other servers
+
+With `--sites` and an [inventory of several servers](../docs/architecture.md#the-inventory), the edge sends each domain to
+the server that has its website: to `apache.url` for its own server, and to `http://ADDRESS:PORT` for one with an
+`address`. When a domain moves, change its `web:` in the inventory, look at `site-hosting edge diff`, then deploy. A
+subdomain can be on another server than its parent domain.
+
+Requests travel to that server as plain HTTP, visitors' passwords and cookies included. So the network between the two must
+be private: a LAN, a provider's private network, or a VPN such as WireGuard. Set up the web server first:
+[An edge on another server](../docs/server-setup.md#an-edge-on-another-server).
+
 ## Compare with the server
 
 `site-hosting edge diff server --config config.yaml` uses one SSH connection and returns 0 for
@@ -66,7 +77,7 @@ python edge/deploy.py edge-host
 Before the edge, it sets up what the server needs, so the same command takes a fresh Debian or Ubuntu server all the way but for one thing: Docker and its compose plugin, which you install first ([Prerequisites](#prerequisites)). It logs in as a user who can sudo, or as root. Each step checks first, so on a server that is already set up it changes nothing and asks nothing:
 
 1. **Key login.** If logging in with a key doesn't work yet, it offers to set it up: it makes `~/.ssh/id_ed25519` (or the `-i` key) if it's missing, then adds the public key to the server's `~/.ssh/authorized_keys` using your password, once. Later runs log in with the key.
-2. **The server step** (`--no-server` skips it). With `--sites` and an inventory of several servers, it leaves Apache alone on a server without the part `web`; set `apache.url` to the server that has the websites. It installs the packages that are missing (`apache2 git rsync python3 python3-yaml ca-certificates`) and enables the Apache modules sites use (`headers rewrite remoteip deflate expires`). It moves Apache behind the edge: `Listen 127.0.0.1:880` in `ports.conf`, and its `Listen 80` commented out (with a backup next to the file, restored if `configtest` fails). Then it clones this repo into `/opt/site-hosting`, or updates that clone to the workstation's release after you have read the incoming commits and their diff. Use `--server-ref` to select a different release. Review `site-hosting apache status` and [choose which files to replace](../docs/server-setup.md#1-apache-modules-and-port) before using `--reinstall`. It lists what it would change and asks before it changes anything; your sudo password is asked only then. It stops on a clone that has local changes, isn't root-owned, or has diverged.
+2. **The server step** (`--no-server` skips it). With `--sites` and an inventory of several servers, it leaves Apache alone on a server without the part `web`. It installs the packages that are missing (`apache2 git rsync python3 python3-yaml ca-certificates`) and enables the Apache modules sites use (`headers rewrite remoteip deflate expires`). It moves Apache behind the edge: `Listen 127.0.0.1:880` in `ports.conf`, and its `Listen 80` commented out (with a backup next to the file, restored if `configtest` fails). Then it clones this repo into `/opt/site-hosting`, or updates that clone to the workstation's release after you have read the incoming commits and their diff. Use `--server-ref` to select a different release. Review `site-hosting apache status` and [choose which files to replace](../docs/server-setup.md#1-apache-modules-and-port) before using `--reinstall`. It lists what it would change and asks before it changes anything; your sudo password is asked only then. It stops on a clone that has local changes, isn't root-owned, or has diverged.
 3. **The edge**, as below (`--server-only` stops before it).
 
 **Every server at once.** A deploy to a named server that succeeds records it in `edge/servers.json`, together with the options it ran with: `-p`, `-i`, `--remote-dir`, `--config`, `--env-file`, `--reuse` and `--no-server`. Then a bare `python edge/deploy.py` deploys every recorded server in turn, each with its own options. It lists them and asks once, skips the live log, carries on past a server that fails, and ends with a summary. It skips a server recorded without a config (one deployed through the interview, or with `--reuse` and no config), and `--list` and the summary say so: a bare run never starts the interview, and `--reuse` without the config would break that server's edge (see `--reuse` below). Deploy such a server by name once with `--config <file>`, and later bare runs include it. Flags you add to the bare command, such as `--no-server` or `--recreate`, apply to every server. Per-server options (`-i`, `-p`, `--remote-dir`, `--config`, `--env-file`) are refused there: deploy that server by name with the new value instead, which updates its record. `--list` shows the records; `user@host --forget` drops one.
@@ -377,13 +388,7 @@ echo | openssl s_client -connect example.com:443 -servername example.com 2>/dev/
   | openssl x509 -noout -subject -issuer -dates
 
 # What certs has Traefik actually obtained?
-ssh user@host '
-  TID=$(docker compose -f ~/site-edge/docker-compose.yml ps -q traefik)
-  docker exec "$TID" cat /letsencrypt/acme.json | python3 -c "
-import json,sys; d=json.load(sys.stdin)
-for c in d.get(\"le\",{}).get(\"Certificates\") or []:
-    print(c[\"domain\"][\"main\"], \"+\", c[\"domain\"].get(\"sans\") or [])"
-'
+site-hosting edge certs user@host
 ```
 
 ### Renewal and expiry monitoring
@@ -411,6 +416,44 @@ docker compose up -d --force-recreate traefik
 ```
 
 The stored certs survive, and Traefik renews only those that are due. Use `--force-recreate` rather than `docker compose restart`, which does not reload `.env`.
+
+### List certificates and remove unused ones
+
+Traefik never deletes a certificate. A name that you take off the edge stays in the store, and Traefik goes on trying
+to renew it, which fails once the name leads elsewhere.
+
+```bash
+site-hosting edge certs user@edge-host         # changes nothing
+site-hosting edge certs prune user@edge-host   # shows the unused ones, asks, then removes them
+```
+
+- The first shows each store's certificates with their names, dates and days left, and the routers that use them. It
+  never shows a key. Without a server it takes the only one deployed from here; `--sites`, `--servers`, `--remote-dir`, `-i`
+  and `-p` are as for `edge deploy`, and with `--servers` only a server of that list is allowed. It needs key login, and on the server `python3`, `openssl` and access to Docker.
+- It reads every file in the edge's `dynamic/` folder, also those that other tools put there. A router with a resolver
+  uses that resolver's certificates. One without a resolver uses any that covers its name, such as a wildcard.
+  It stops when it can't list a folder there or read a file, and names it: use an account that may read them all.
+- In `routes.yml`, which the deploy writes, the `domains` of a catch-all say which names it is for. Another name that
+  only its pattern matches is not in use: no router asks for its certificate.
+- A store that no resolver in Traefik's settings reads is not in use either.
+- **It removes nothing when it can't be sure.** It knows what the deploy writes, and in any file HTTP routers whose rule
+  is plain host names: ``Host(`a.example.com`)``, several joined by `||`, or one followed by `&&` and other conditions.
+  For anything else it names the file and the router, `prune` stops, and the list says "no use found" instead of
+  "unused". That covers other rules (a pattern, a wildcard, `PathPrefix` alone), TCP routers, TOML, Go templates, keys in
+  another case, and other sources of routes such as Docker. To clean up, write such a rule with plain host names if you
+  can. Otherwise use the list to decide yourself.
+
+`prune` always asks, so it needs a terminal. It stops Traefik, since Traefik holds its stores in memory and writes them
+back: **every site is down for some seconds**. It keeps each changed store as it was next to the store, in the
+container's `/letsencrypt`. These copies hold private keys too, so delete them when all is well. To put one back, on the
+server in the edge's directory:
+
+```bash
+docker compose stop traefik
+docker compose run --rm --no-deps --entrypoint cp traefik -p \
+  /letsencrypt/acme-le-http.json.bak-20260101-120000 /letsencrypt/acme-le-http.json
+docker compose start traefik
+```
 
 ### Switching to DNS-01 wildcard
 
@@ -795,7 +838,7 @@ Lego (Traefik's ACME library) only knows the providers in <https://go-acme.githu
 
 #### Stale `acme.json` from a pre-multi-resolver deploy
 
-If you upgraded to multi-resolver from an older deploy, you may see a `providerName=le.acme` line in the logs alongside the new `le-http.acme` / `le-dns-*.acme` lines. That's a leftover `/letsencrypt/acme.json` (the pre-rename single-resolver store). Harmless - no router references it - but you can clean up:
+If you upgraded to multi-resolver from an older deploy, you may see a `providerName=le.acme` line in the logs alongside the new `le-http.acme` / `le-dns-*.acme` lines. That's a leftover `/letsencrypt/acme.json` (the pre-rename single-resolver store). Harmless - no router references it - but you can clean up. [`edge certs prune`](#list-certificates-and-remove-unused-ones) removes the certificates of a store that no resolver reads. By hand:
 
 ```bash
 ssh user@edge-host

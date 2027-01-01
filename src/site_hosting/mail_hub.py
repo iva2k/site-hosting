@@ -499,6 +499,19 @@ def self_alias(directory: str, address: str) -> None:
         print(f"Added {address}'s own line to the aliases, which keeps its mail out of a catch-all")
 
 
+def add_copy(directory: str, address: str, target: str) -> None:
+    """Add a target to a mailbox's own line, and keep the mailbox in it. docker-mailserver's setup refuses that."""
+    script = """
+      umask 077; new=$3.new
+      awk -v k="$1" -v t="$2" 'tolower($1) == k && !done {
+        done = 1; key = $1; $1 = ""; n = split($0, old, /[ ,\\t]+/); line = k
+        for (i = 1; i <= n; i++) if (old[i] != "" && tolower(old[i]) != k) line = line "," old[i]
+        $0 = key " " line "," t
+      } { print } END { exit !done }' "$3" > "$new" && cat "$new" > "$3" && rm -f "$new" """
+    self_alias(directory, address)
+    shell(directory, script, address, target, ALIASES)
+
+
 def setup(directory: str, *args: str) -> None:
     """docker-mailserver's own command."""
     code, out = in_hub(directory, "setup", *args)
@@ -571,18 +584,45 @@ def add_mailbox(directory: str, address: str, catch_all: bool | None) -> None:
     print(f"Mail to other addresses {domain}: " + (f"goes to {', '.join(current)}" if current else "is refused"))
 
 
+def refuse_loops(boxes: set[str], lines: dict[str, list[str]], changed: dict, gone: str | None = None) -> None:
+    """The one check for each change to copies and aliases. ``changed`` has the new targets of the lines that change, and
+    ``gone`` is a mailbox that goes. No mail may stop arriving. And no added target may lead back to its own line, even
+    where Postfix could leave that circle. A removal can't add one, unless mail falls to another line. It may do that,
+    since it could be part of a cleanup."""
+    before = {name: [target.lower() for target in targets] for name, targets in lines.items()}
+    after = {name: targets for name, targets in {**before, **changed}.items() if targets}
+    failures = mail_check.new_failures((boxes, before), (boxes - {gone}, after))
+    if failures:
+        raise ValueError(
+            f"after this, mail to {', '.join(sorted(failures))} would go round in a loop and not arrive. "
+            "First delete the alias or the copy that leads back (mail alias list)"
+        )
+    for name, targets in changed.items():
+        for target in set(targets) - {name, *before.get(name, ())}:
+            if source := mail_check.leads_back(name, target, boxes, after):
+                raise ValueError(f"mail to {source} would go round in a loop, since {target} leads back to it")
+
+
 def delete_mailbox(directory: str, address: str, delete_mail: bool) -> None:
     if address not in mailboxes(directory):
         raise ValueError(f"no mailbox {address}")
     domain = "@" + address.partition("@")[2]
-    ends = aliases(directory).get(domain) == [address]
+    existing = aliases(directory)
+    ends = existing.get(domain) == [address]
+    copies = [target for target in existing.get(address, []) if target != address]
+    changed = {name: [to.lower() for to in targets if to.lower() != address] for name, targets in existing.items()}
+    refuse_loops(set(mailboxes(directory)), existing, {**changed, address: []}, gone=address)
     print(f"This removes the login {address} and takes it out of every alias.")
     if ends:
         print(f"It is the catch-all of {domain}, so mail to other addresses there will be refused.")
+    if copies:
+        print(f"New mail to it no longer goes to {', '.join(copies)} either.")
     print("Its mail is DELETED too, for good." if delete_mail else "Its mail stays on the disk.")
     confirm("Remove it?")
     if delete_mail and not running():
         raise ValueError("the hub must run to delete mail")
+    for target in copies:  # else the line would stay, as an alias of these
+        setup(directory, "alias", "del", address, target)
     setup(directory, "email", "del", "-y" if delete_mail else "-n", address)
     print(f"Removed {address}")
 
@@ -628,19 +668,29 @@ def alias(options) -> int:
     current = existing.get(name, [])
     if options.do == "add":
         boxes = set(mailboxes(directory))
-        if name in boxes:
-            raise ValueError(f"{name} is a mailbox")
+        if name == target:
+            raise ValueError(f"{name} can't be an alias of itself")
         if target.rpartition("@")[2] not in mail_check.local_domains(boxes, existing):
             raise ValueError(f"{target}: the hub can't forward mail outside its domains")
         if target in current:
             raise ValueError(f"{name} goes to {target} already")
-        setup(directory, "alias", "add", name, target)
+        own = [name] if name in boxes else []
+        refuse_loops(boxes, existing, {name: [*([old.lower() for old in current] or own), target]})
+        if name in boxes:
+            add_copy(directory, name, target)
+            current = [name, *(old for old in current if old != name)]
+            print(f"{name} keeps its mail, and {target} gets a copy. {target} can now send as {name} too")
+        else:
+            setup(directory, "alias", "add", name, target)
         current.append(target)
     else:
         if target not in current:
             raise ValueError(f"{name} doesn't go to {target}")
         if name == target:
             raise ValueError(f"{name} is a mailbox, and this line keeps its mail out of a catch-all")
+        refuse_loops(
+            set(mailboxes(directory)), existing, {name: [old.lower() for old in current if old != target]}
+        )
         setup(directory, "alias", "del", name, target)
         current.remove(target)
     print(name, "->", ", ".join(current) or "nothing")

@@ -21,6 +21,7 @@ python3 examples/starter/new-site.py ../business --domain example.com --site-roo
 | `--site-root` | the repo root | Folder of the repo that holds the site. Only it is uploaded; the workflow and `.gitattributes` stay at the repo root. |
 | `--skip-existing` | stop | Keep files that exist already. Without it, the run writes nothing when any exists, and lists them. |
 | `--no-launch-tasks` | off | Keep only content and HSTS tasks for an automated launch. |
+| `--port` | `880` | The port where the server's Apache answers the edge, for the vhosts. `site-hosting add` takes it from the inventory. |
 | `--no-www DOMAIN` | none | Omit the www name for this domain. |
 | `--dry-run` | | List the files without writing them. |
 
@@ -39,7 +40,7 @@ to it.
 - `{{name}}` is a value. `{{#if name}}...{{/if}}` keeps its contents only when the value is set: on lines of their
   own, the tags take their line breaks with them. GitHub's `${{ ... }}` passes through. A name without a value stops
   the run.
-- Values: `domain`, `canonical`, `site_name`, `initial` (the favicon's letter), `description`, `deploy_user`,
+- Values: `domain`, `port`, `canonical`, `site_name`, `initial` (the favicon's letter), `description`, `deploy_user`,
   `redirect_name` and `redirect_aliases` (the names that redirect, for `ServerName` and `ServerAlias`), `domains` and
   `aliases` (lists for text), `site_root`, `site_path` (`<site-root>/`, or empty at the repo root), `in_folder` and
   `at_root` (conditions), `year`.

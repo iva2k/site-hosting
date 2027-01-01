@@ -4,6 +4,7 @@ It prints names only. Exit code 1: something differs, 2: something wasn't checke
 
 import re
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from . import mail_config, mail_relay
@@ -139,6 +140,134 @@ def local_domains(mailboxes: set[str], aliases: dict[str, list[str]]) -> set[str
     return {address.rpartition("@")[2].lower() for address in mailboxes | aliases.keys()}
 
 
+LONGEST = 1000  # Postfix's virtual_alias_address_length_limit
+
+
+def line_of(address: str, mailboxes: set[str], aliases: dict[str, list[str]]) -> tuple[str, str]:
+    """The key that takes an address, in the order in which Postfix tries them, and the tag that goes on to each target.
+
+    user+tag@domain can have a line of its own. Without one, the line of user@domain counts, and the tag goes on. The
+    catch-all comes last, whether there is one or not."""
+    local, _, domain = address.rpartition("@")
+    user, plus, tag = local.partition("+")
+    for key, passed in ((address, ""), (f"{user}@{domain}", plus + tag)):
+        if key in aliases or key in mailboxes:
+            return key, passed
+    return "@" + domain, ""
+
+
+def expand(address: str, mailboxes: set[str], aliases: dict[str, list[str]]) -> list[str] | None:
+    """Where one lookup sends an address. None: nothing takes it."""
+    key, passed = line_of(address, mailboxes, aliases)
+    if key in aliases:
+        return [target.replace("@", passed + "@") for target in aliases[key]]
+    return [address] if key in mailboxes else None
+
+
+@dataclass
+class Way:
+    """Where mail to an address goes."""
+
+    seen: set[str] = field(default_factory=set)  # every address that it passes or reaches
+    lost: list[str] = field(default_factory=list)  # those among them that nothing takes
+    fails: bool = False  # it goes round without end, and Postfix gives up
+
+
+def ring(nodes: Iterable[str], targets: dict[str, list[str]]) -> bool:
+    """Whether some of the addresses lead round to themselves, passing only these."""
+    left = set(nodes)
+    while ends := {at for at in left if not left.intersection(targets[at])}:
+        left -= ends
+    return bool(left)
+
+
+def follow(address: str, mailboxes: set[str], aliases: dict[str, list[str]]) -> Way:
+    """Follow the lines as Postfix does. An address in its own line stays there, and isn't expanded a second time, so a
+    circle through a mailbox's line ends. One without such a line doesn't, nor one that adds a tag on each round."""
+    way = Way()
+    todo = [address]
+    onward: dict[str, list[str]] = {}
+    stays = set()
+    while todo:
+        at = todo.pop()
+        if at in way.seen:
+            continue
+        if len(at) > LONGEST:
+            way.fails = True
+            return way
+        way.seen.add(at)
+        targets = expand(at, mailboxes, aliases)
+        if targets is None:
+            way.lost.append(at)
+        elif at in targets:
+            stays.add(at)
+        onward[at] = [target for target in targets or [] if target != at]
+        todo += onward[at]
+    way.fails = ring(onward.keys() - stays, onward)
+    return way
+
+
+Routes = tuple[set[str], dict[str, list[str]]]  # the mailboxes, and the aliases
+
+
+def tags_of(names: Iterable[str]) -> tuple[set[str], str]:
+    """The tags that can lead to a line of their own, and one that can't, which stands for all the others. A tag can grow
+    into a listed one at its front, so the ends of those count too."""
+    listed = {name.rpartition("@")[0].partition("+")[2] for name in names}
+    other = "anything"
+    while len(other) <= max(map(len, listed), default=0):
+        other += "-else"
+    ends = {"+".join(tag.split("+")[i:]) for tag in listed for i in range(tag.count("+") + 1)}
+    return ends - {""}, other
+
+
+def new_failures(before: Routes, after: Routes) -> set[str]:
+    """The addresses whose mail Postfix would newly give up after a change.
+
+    Any endless loop shows from one of these: each line's own address, before or after the change; the same with a tag
+    that has no line, which goes on to every target; and an address that only the catch-all takes."""
+    names = before[1].keys() | after[1].keys() | before[0] | after[0]
+    other = tags_of(names)[1]
+    while any(f"{other}@" in name for name in names):
+        other += "-else"
+    starts = set()
+    for name in names:
+        user, _, domain = name.rpartition("@")
+        starts |= {name, f"{user.partition('+')[0]}+{other}@{domain}"} if user else {other + name}
+    return {start for start in starts if follow(start, *after).fails and not follow(start, *before).fails}
+
+
+def leads_back(name: str, target: str, mailboxes: set[str], aliases: dict[str, list[str]]) -> str | None:
+    """Whether mail that the line of ``name`` sends to ``target`` comes back to the address that it was for: that
+    address, or None. Other loops on the way don't count, whether they end or not."""
+    tags, other = tags_of([*aliases, *mailboxes])
+
+    def reached(todo: list[str]) -> set[str]:
+        seen: set[str] = set()
+        while todo:
+            at = todo.pop()
+            local, _, domain = at.rpartition("@")
+            user, _, tag = local.partition("+")
+            if len(tag) >= len(other):  # too long for any line, so it goes the same way as every such tag
+                at = f"{user}+{other}@{domain}"
+            if at not in seen:
+                seen.add(at)
+                todo += expand(at, mailboxes, aliases) or []
+        return seen
+
+    if name.startswith("@"):  # it sends every address the same way
+        back = any(line_of(at, mailboxes, aliases)[0] == name for at in reached([target]))
+        return name if back else None
+    # The addresses that this line takes: with each kind of tag, and as other lines send them here.
+    tagged = [name.replace("@", f"+{tag}@") for tag in (other, *tags)]
+    known = reached([name, *tagged, *(to for targets in aliases.values() for to in targets)])
+    for source in sorted(known, key=lambda at: (at != name, at)):
+        key, passed = line_of(source, mailboxes, aliases)
+        if key == name and source in reached([target.replace("@", passed + "@")]):
+            return source
+    return None
+
+
 def _receiving(domain: Domain, live: Live, report: Report) -> None:
     """The domain's mail lands in a mailbox: its own, or its primary domain's when it only receives."""
     home = domain.alias_of if domain.mail == "receive-only" and domain.alias_of else domain.name
@@ -149,28 +278,15 @@ def _receiving(domain: Domain, live: Live, report: Report) -> None:
     else:
         report.bad(f"no mailbox at {home}: sudo site-hosting mail mailbox add mail@{home}")
 
-    def lands(address: str) -> tuple[list[str], list[str]]:
-        """The mailboxes that take mail to address, and the addresses on its way that nothing takes."""
-        todo, seen, lost = [address], set(), []
-        while todo:
-            at = todo.pop()
-            if at in seen:
-                continue
-            seen.add(at)
-            targets = live.aliases.get(at)
-            if targets is None and at not in live.mailboxes:
-                targets = live.aliases.get("@" + at.rpartition("@")[2])
-            if targets is None and at not in live.mailboxes:
-                lost.append(at)
-            todo += [target for target in targets or [] if target != at]
-        return sorted(a for a in seen if a in live.mailboxes), lost
-
     catch_all = "@" + domain.name in live.aliases
     wanted = ["@" + domain.name] if catch_all else [f"{user}@{domain.name}" for user in ("dmarc", "postmaster")]
     for address in wanted:
-        found, lost = lands(address)
+        way = follow(address, live.mailboxes, live.aliases)
+        lost, found = way.lost, sorted(way.seen & live.mailboxes)
         what = f"catch-all {address}" if catch_all else address
-        if lost or not found:
+        if way.fails:
+            report.bad(f"{what} goes to no mailbox: an alias leads back to itself")
+        elif lost or not found:
             report.bad(
                 f"{what} goes to no mailbox" + (f": {', '.join(lost)}" if lost not in ([], [address]) else "")
             )

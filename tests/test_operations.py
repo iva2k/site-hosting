@@ -1,6 +1,10 @@
 import contextlib
 import io
 import os
+import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -35,6 +39,64 @@ class Operations(unittest.TestCase):
                 )
                 self.assertEqual(ops.apply(inventory, []), 0)
             self.assertEqual(run.call_count, 4)
+
+    def test_plan_wants_the_edge_in_dns(self):
+        """A name of a site behind an edge on another server must lead there, not to this server."""
+        inventory = parse("""servers:
+  router: {host: router.test, parts: [edge], address: 10.0.0.1}
+  web1: {host: web1.test, parts: [web], address: 10.0.0.2}
+domains:
+  - {name: live.test, www: false, site: {name: L, repo: a/l}}
+""").narrow("web")
+        hosts = {"router.test": "192.0.2.1", "web1.test": "192.0.2.2"}
+        with (
+            patch.object(ops, "runtime"),
+            patch.object(ops, "SHARED"),
+            patch.object(ops, "output", return_value="192.0.2.2"),
+            patch.object(ops, "request") as request,
+            patch.object(ops, "Path"),
+            patch.object(ops.shutil, "which", return_value="gh"),
+            patch.object(ops.apache, "refuse_parked"),
+            patch("subprocess.run") as run,
+            patch("socket.getaddrinfo", side_effect=lambda name, *_, **__: [(0, 0, 0, "", (hosts[name], 0))]),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            run.return_value.returncode = 0
+            run.return_value.stderr = "successfully authenticated"
+            hosts["live.test"] = "192.0.2.2"
+            with self.assertRaisesRegex(ValueError, "check DNS for live.test: expected router.test"):
+                ops.plan(inventory, inventory.primary("live.test"))
+            request.assert_not_called()
+            hosts["live.test"] = "192.0.2.1"
+            ops.plan(inventory, inventory.primary("live.test"))
+            request.assert_called_once_with("live.test")
+
+    def test_starter_port(self):
+        """The vhosts of a new site answer on the port where the edge asks."""
+        text = "servers:\n  router: {host: r.test, parts: [edge], address: 10.0.0.1}\n  web1: {host: w.test, parts: [web]WHERE}\n"
+        text += "domains: [{name: live.test, site: {name: L, repo: a/l}}]"
+        one = "server: {host: server}\ndomains: [{name: live.test, site: {name: L, repo: a/l}}]"
+        for inventory, port in (
+            (text.replace("WHERE", ", address: 10.0.0.2, port: 888"), 888),
+            (text.replace("WHERE", ", address: 10.0.0.2"), 880),
+            (text.replace("WHERE", ""), 880),
+            (one, 880),
+        ):
+            with self.subTest(inventory), tempfile.TemporaryDirectory() as tmp:
+                parsed = parse(inventory).narrow("web")
+
+                def run(*args):
+                    if args[0] == sys.executable:
+                        subprocess.run(args, check=True, stdout=subprocess.DEVNULL)
+
+                with patch.object(ops, "run", run), patch.object(ops, "confirm"):
+                    ops.starter(parsed, parsed.primary("live.test"), Path(tmp), None)
+                conf = (Path(tmp) / "live.test.conf").read_text("utf-8")
+                self.assertEqual(conf.count(f"<VirtualHost *:{port}>"), 2)
+                for name in ("live.test.conf", "README.md"):
+                    self.assertEqual(
+                        set(re.findall(r":(88\d)", (Path(tmp) / name).read_text("utf-8"))), {str(port)}
+                    )
 
     def test_missing_site_directory(self):
         inventory = parse("server: {host: server}\ndomains:\n - {name: live.test, site: {name: L, repo: a/l}}")

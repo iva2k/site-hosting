@@ -208,6 +208,7 @@ def interview(args: argparse.Namespace, config: dict):
         apache_domains_struct=apache_domains_struct,
         default_tls_mode=tls_mode,
         default_dns_provider=dns_provider,
+        web_servers=config_get(config, "apache.servers"),
     )
     passthrough = parse_passthrough(config)
     if passthrough:
@@ -233,7 +234,8 @@ def interview(args: argparse.Namespace, config: dict):
             rname = resolver_name(tm, dp)
             provider_suffix = f" via {dp}" if tm == "dns-01-wildcard" else ""
             print(
-                f"  apache          {d['main']} (+subdomains)  ->  {apache_url}"
+                f"  apache          {d['main']} (+subdomains)  ->  "
+                f"{config_get(config, 'apache.servers', {}).get(d.get('server'), apache_url)}"
                 f"    [resolver: {rname}{provider_suffix}]"
             )
             if d.get("sans"):
@@ -241,7 +243,7 @@ def interview(args: argparse.Namespace, config: dict):
     else:
         print(f"  apache          ANY HOST (catch-all, no auto-provisioned certs)  ->  {apache_url}")
     if apache_default_domain:
-        print(f"  apache-default  unmatched hosts  ->  rewrite Host: {apache_default_domain}  ->  {apache_url}")
+        print(f"  apache-default  unmatched hosts  ->  rewrite Host: {apache_default_domain}")
     else:
         print("  apache-default  unmatched hosts  ->  Traefik 404 (no fallback)")
     for item in passthrough:
