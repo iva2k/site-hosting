@@ -334,13 +334,13 @@ Asked 2026-12-29 by the user. Today the edge and Apache share a server: one `apa
 
 ## Todo
 
-### [Sprint20] Backlog: file tasks straight on `main`
+### [Sprint20 2027-0101] [TO_REVIEW 142] Backlog: file tasks straight on `main`
 
 Asked 2027-01-01 by the user. Of the last 21 pull requests, 6 changed only `TASKS.md`, and each ran the full CI twice. GitHub's rules can't exempt a file, so the admin may bypass the pull request rule, and a local hook limits what goes past it. Agents push with the same login, so they could bypass it too. The hook is no protection on GitHub, and `--no-verify` skips it, but a release still needs every check to pass.
 
 Decided the same day: whatever people or agents run in this repo is a poe task, also the steps on GitHub. A `CMD:` or `CHECK:` then is one short command.
 
-* [ ] 142 | P2 | [FEATURE] Run poe without activating the environment: `./poe <task>`. #### A launcher at the top of the repo, next to `./code`: `poe` for Bash and `poe.cmd` for PowerShell and cmd. It passes its arguments and exit code to the poe in `.venv`, and names `./code --no-open` when there is none. So a `CMD:` or `CHECK:` is the same on Windows and Linux. / `release-watch` becomes a poe task for `.github/scripts/watch-release.sh`. Say in `AGENTS.md` that new commands for this repo become poe tasks with a help text, and that bare `./poe` lists them. / Check: an argument with spaces and a failing task, in Git Bash, PowerShell and on Linux. |
+* [x] 142 | P2 | [FEATURE] Run poe without activating the environment: `./poe <task>`. #### A launcher at the top of the repo, next to `./code`: `poe` for Bash and `poe.cmd` for PowerShell and cmd. It passes its arguments and exit code to the poe in `.venv`, and names `./code --no-open` when there is none. So a `CMD:` or `CHECK:` is the same on Windows and Linux. / `release-watch` becomes a poe task for `.github/scripts/watch-release.sh`. Say in `AGENTS.md` that new commands for this repo become poe tasks with a help text, and that bare `./poe` lists them. / Check: an argument with spaces and a failing task, in Git Bash, PowerShell and on Linux. RESULT 2027-0101: Added Bash and Windows launchers and release-watch. A spaced invalid run ID reached the watcher as one argument and returned 2 in Git Bash, PowerShell, cmd and Linux. Checked the setup hint in a fresh Linux container. |
 
 * [ ] 143 | P2 | [FEATURE] Apply and check GitHub's settings from files: `poe github-settings`. #### The rulesets and the environments with their reviewers and branches live in files under `.github/`. The task shows how GitHub differs, asks and applies it. `--check` changes nothing and exits with 0 when all matches. It finds a ruleset by its name, creates what is missing, and reports what GitHub has beyond the files without deleting it. It needs the admin's `gh` login. / Start with the settings as they are: the ruleset in `.github/rulesets/main.json`, and the environments `pypi` (reviewer `iva2k`, branch `main`) and `testpypi` (branch `main`). / Check: unit tests with canned answers, and `--check` passes on GitHub as it is now. | 142
 

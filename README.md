@@ -181,9 +181,9 @@ A newer check cancels a running one. To check again without uploading, use **Act
 Run ./code in Bash or .\code in PowerShell or cmd. It creates .venv, installs the editable package
 and dev group, and opens VS Code with that environment active. Use --no-open for setup alone or
 --setup to reinstall. A change to pyproject.toml triggers the next install automatically.
-Install ShellCheck and actionlint on PATH. Run poe for the available tasks, poe check for static checks,
-poe test for unit tests, and poe local-ci for the full suite (requires Docker Compose and Bash).
-Outside the environment use .venv/bin/poe or .venv\Scripts\poe.
+Install ShellCheck and actionlint on PATH. Run `./poe` for the available tasks, `./poe check` for static checks,
+`./poe test` for unit tests, and `./poe local-ci` for the full suite (requires Docker Compose and Bash).
+No activation is needed. In cmd use `.\poe`.
 
 ## Testing
 
@@ -229,14 +229,14 @@ From the checkout, the terminal equivalent for a production release with the rec
 
 ```bash
 run=$(gh workflow run ci.yml --ref main -f target=pypi) &&
-bash .github/scripts/watch-release.sh "$run"
+./poe release-watch "$run"
 ```
 
 While approval is pending, the watcher leaves the run URL on the last line. Open it, choose
 **Review deployments**, select **pypi** and, after review, choose **Approve and deploy**.
 The watcher continues through verification and exits successfully only when CI succeeds.
 To resume after an interruption or follow a run started in the browser, pass its URL or numeric ID to
-`bash .github/scripts/watch-release.sh`. If the CLI returned no URL, find the existing run in
+`./poe release-watch`. If the CLI returned no URL, find the existing run in
 [Actions](https://github.com/iva2k/site-hosting/actions/workflows/ci.yml) before continuing.
 
 Configure each index's trusted publisher for `iva2k/site-hosting`, workflow `ci.yml` and the matching

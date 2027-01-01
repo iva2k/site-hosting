@@ -57,6 +57,8 @@ A merge releases nothing: `v1` and the package on PyPI move only with a manual r
   for the cross-repo rehearsal and rollback. A breaking change gets `v2`.
 - `scripts/` run as root on servers: keep them small, reviewed, and passing `shellcheck` (CI's Lint job).
 - Use LF line endings.
+- Add each new command for working on this repo, including GitHub operations, as a poe task with help text.
+  Run `./code --no-open` for setup. Bare `./poe` lists the tasks, and `./poe <task>` runs one without activation.
 - Push, open a pull request and merge only when the user asks. Commit only when they ask, or when they ask for a whole
   sprint: then one commit per finished task. Never commit on `main`.
 - Work is tracked in `TASKS.md`, `DONE_TASKS.md` and `CHANGELOG.md` at the repo root, in the format and with the rules
