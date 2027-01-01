@@ -94,3 +94,4 @@ wheel = {cmd = "python tests/wheel.py", help = "Install and exercise the wheel i
 release-test = {cmd = "bash tests/release.sh", help = "Exercise release guards on a temporary Git remote"}
 release-watch = {cmd = "bash .github/scripts/watch-release.sh", help = "Watch an existing release by run URL or ID"}
 github-settings = {cmd = "python devtools/github_settings.py", help = "Compare and apply GitHub settings (--check for read-only)"}
+file-tasks = {cmd = "python devtools/file_tasks.py", help = "File rows from a file or stdin on main (--help for the format)"}
