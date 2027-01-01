@@ -28,6 +28,19 @@ ROWS = """* [ ] @one | P2 | [BUG] Fix the issue. #### Check it. |
 
 
 class Rows(unittest.TestCase):
+    def test_cross_repo_references(self):
+        row = (
+            "* [ ] @one | P2 | [BUG] Follow owner/repo#123. #### "
+            "Check example.com#012 and [#003]. | owner/repo#123, example.com#012, 003"
+        )
+        result, _ = insert(BACKLOG, parse(row), "Bugs")
+        self.assertIn(row.replace("@one", "009"), result)
+
+    def test_bare_references(self):
+        for text in ("#123", "See #123", "(#123)", "See owner/repo#123 and #123"):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, r"Use \[#123\]"):
+                parse(f"* [ ] @one | P2 | [BUG] {text}. #### Check it. |")
+
     def test_section(self):
         result, ids = insert(BACKLOG, parse(ROWS), "Sprint5")
         self.assertEqual(ids, {"@one": "009", "@two": "010"})

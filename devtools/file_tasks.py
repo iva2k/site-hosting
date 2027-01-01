@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 NAME = r"@[a-zA-Z][a-zA-Z0-9_-]*"
+EXTERNAL = r"[\w./-]+#\d{3,}"
 ROW = re.compile(rf"\* \[ \] ({NAME}) \| (P[1-5]) \| (\[[A-Z]+\] [^|]+? #### [^|]+) \|(?: (.+))?")
 MARKER = re.compile(r"^\* \[ \] (\d{3,}) \| P5 \| _next_id: [^|\n]+ \|$", re.M)
 MAIN = "refs/remotes/origin/main"
@@ -24,11 +25,13 @@ def parse(text):
         name, priority, details, blockers = match.groups()
         if name in rows:
             raise ValueError(f"Duplicate placeholder {name}")
-        if re.search(r"(?<!\[)#\d+|\[#(?!\d{3,}\]|" + NAME + r"\])", details):
-            raise ValueError(f"Use [#123] or [#@name] in {name}")
+        # Exclude cross-repo references only while checking local reference syntax.
+        local = re.sub(rf"{EXTERNAL}\b", " ", details)
+        if re.search(r"(?<!\[)#\d+|\[#(?!\d{3,}\]|" + NAME + r"\])", local):
+            raise ValueError(f"Use [#123], [#@name] or owner/repo#123 in {name}")
         dependencies = [s.strip() for s in blockers.split(",")] if blockers else []
         for dep in dependencies:
-            if not re.fullmatch(rf"{NAME}|(?:[\w./-]+#)?\d{{3,}}", dep):
+            if not re.fullmatch(rf"{NAME}|{EXTERNAL}|\d{{3,}}", dep):
                 raise ValueError(f"Invalid blocker {dep!r} in {name}")
         rows[name] = priority, details, dependencies
     if not rows:

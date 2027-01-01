@@ -334,7 +334,7 @@ Asked 2026-12-29 by the user. Today the edge and Apache share a server: one `apa
 
 ## Todo
 
-### [Sprint20 2027-0101] [TO_REVIEW 134] Backlog: file tasks straight on `main`
+### [Sprint20 2027-0101] [TO_REVIEW 144] Backlog: file tasks straight on `main`
 
 Asked 2027-01-01 by the user. Of the last 21 pull requests, 6 changed only `TASKS.md`, and each ran the full CI twice. GitHub's rules can't exempt a file, so the admin may bypass the pull request rule, and a local hook limits what goes past it. Agents push with the same login, so they could bypass it too. The hook is no protection on GitHub, and `--no-verify` skips it, but a release still needs every check to pass.
 
@@ -352,7 +352,7 @@ Decided the same day: whatever people or agents run in this repo is a poe task, 
 
 * [ ] 136 | P2 | [DOCS] Change the rules for filing tasks. #### In `AGENTS.md`, "Branches and pull requests": tasks are filed with `./poe file-tasks` at any time, whatever branches are open. Only the backlog files may go straight to `main`, and never with `--no-verify`. Ticking a task stays in the commit of its work, on the branch. Drop the paragraph "New tasks while a branch is open". Also in the README, "Versioning", step 1. / Check: file one real task with the command, and see that no CI run starts. | 135, 144
 
-* [ ] 144 | P2 | [BUG] Let `file-tasks` accept another repo's task in a row's text. #### Review of [#133], 2027-01-01. `parse()` in `devtools/file_tasks.py` refuses a row whose title or details say `owner/repo#123` or `example.com#012` ("Use [#123] or [#@name]"), though `examples/AGENTS.md`, "Blockers in other repos", asks for that form in the text too, and `blocked_by` accepts it. / Accept in the text the same names that `blocked_by` accepts, and keep refusing a bare `#123`. / Check: unit tests for both forms in the text, and for a bare `#123` at the start of the text, after a space and after a parenthesis. | 133
+* [x] 144 | P2 | [BUG] Let `file-tasks` accept another repo's task in a row's text. #### Review of [#133], 2027-01-01. `parse()` in `devtools/file_tasks.py` refuses a row whose title or details say `owner/repo#123` or `example.com#012` ("Use [#123] or [#@name]"), though `examples/AGENTS.md`, "Blockers in other repos", asks for that form in the text too, and `blocked_by` accepts it. / Accept in the text the same names that `blocked_by` accepts, and keep refusing a bare `#123`. / Check: unit tests for both forms in the text, and for a bare `#123` at the start of the text, after a space and after a parenthesis. RESULT 2027-0101: Shared the cross-repo reference pattern with blocked_by. Tests confirm both forms survive filing and bare local references still fail in all three positions. The offline suite passed with one skip. | 133
 
 ### [Sprint21] Releases: a new version on `main` is the request, and one approval releases it
 
