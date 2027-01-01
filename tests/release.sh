@@ -112,8 +112,34 @@ echo 'version = "1.0.1"' > pyproject.toml
 git commit -qam Followup
 GITHUB_SHA=$(git rev-parse HEAD)
 git push -q origin main
+
+# Another checkout advances main after the release job checked out the tested SHA.
+git init -q -b main ../writer
+writer() { git -C ../writer "$@"; }
+writer config user.email test@example.test
+writer config user.name Test
+writer remote add origin ../remote
+writer pull -q origin main
+echo code > ../writer/code.py
+writer add -- code.py
+writer commit -qm Code
+writer push -q origin main
+expect_failure 'main moved'
+writer revert --no-edit HEAD >/dev/null
+writer push -q origin main
+expect_failure 'main moved'
+
+# A backlog-only advance is safe. Both tags must still identify the tested build.
+remote update-ref refs/heads/main "$GITHUB_SHA"
+writer switch -qc backlog "$GITHUB_SHA"
+touch ../writer/{TASKS,DONE_TASKS,CHANGELOG}.md
+writer add -- TASKS.md DONE_TASKS.md CHANGELOG.md
+writer commit -qm Backlog
+writer push -q origin HEAD:main
 OLD_V1=$candidate VERIFIED_SHA='' bash "$release"
 [[ $(remote rev-parse refs/tags/v1) == "$GITHUB_SHA" ]]
+[[ $(remote rev-parse refs/tags/v1.0.1) == "$GITHUB_SHA" ]]
+grep -Fq "New main with backlog changes only: $(writer rev-parse HEAD)" "$GITHUB_STEP_SUMMARY"
 # The watcher keeps the approval link visible until the exact dispatched run resumes.
 watcher=${release%/*}/watch-release.sh
 export url=https://github.com/iva2k/site-hosting/actions/runs/12345

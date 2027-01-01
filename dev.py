@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from devtools import hooks
 
 if sys.version_info < (3, 10):
     sys.exit("Python 3.10 or newer is required.")
@@ -16,6 +17,7 @@ stamp = env / "installed.toml"
 project = (root / "pyproject.toml").read_bytes()
 args = sys.argv[1:]
 try:
+    hooks.install()
     if not python.exists():
         subprocess.run([sys.executable, "-m", "venv", env], check=True)
         stamp.unlink(missing_ok=True)

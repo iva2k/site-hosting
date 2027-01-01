@@ -7,7 +7,7 @@ run=${run%$'\r'}
 if [[ $run =~ ^(https://github\.com/iva2k/site-hosting/actions/runs/)?([0-9]+)$ ]]; then
   id=${BASH_REMATCH[2]}
 else
-  echo "Missing run URL or ID. Check Actions and resume with bash .github/scripts/watch-release.sh RUN_ID." >&2
+  echo "Missing run URL or ID. Check Actions and resume with ./poe release-watch RUN_ID." >&2
   echo "Do not dispatch again. https://github.com/iva2k/site-hosting/actions/workflows/ci.yml" >&2
   exit 2
 fi

@@ -1,0 +1,4 @@
+{
+  "pypi": {"reviewers": ["iva2k"], "branches": ["main"]},
+  "testpypi": {"reviewers": [], "branches": ["main"]}
+}

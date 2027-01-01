@@ -4,6 +4,10 @@ on:
   pull_request:
   push:
     branches: [main]
+    paths-ignore:
+      - TASKS.md
+      - DONE_TASKS.md
+      - CHANGELOG.md
   workflow_dispatch:
     inputs:
       target:
@@ -78,9 +82,9 @@ jobs:
         run: |
           .\code.ps1 --no-open
           .\code.cmd --no-open
-          .\.venv\Scripts\poe wheel
+          ./poe wheel
       - if: runner.os == 'Linux'
-        run: ./code --no-open && .venv/bin/poe wheel
+        run: ./code --no-open && ./poe wheel
 
   test:
     name: Test

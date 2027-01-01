@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+root=$(dirname "$0")
+for runner in "$root/.venv/bin/poe" "$root/.venv/Scripts/poe.exe"; do
+  if [[ -x $runner ]]; then exec "$runner" "$@"; fi
+done
+echo 'Poe is missing. Run ./code --no-open first.' >&2
+exit 1

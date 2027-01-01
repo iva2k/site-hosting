@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -eu
+while read -r _ local_sha target remote_sha; do
+  if [[ $target == refs/heads/main ]]; then
+    bash .github/scripts/backlog-only.sh "$remote_sha" "$local_sha"
+  fi
+done

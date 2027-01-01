@@ -13,6 +13,8 @@ if missing:
 scripts = [
     p
     for pattern in (
+        "poe",
+        ".githooks/pre-push",
         "scripts/*.sh",
         ".github/scripts/*.sh",
         ".github/actions/*/*.sh",
