@@ -334,7 +334,7 @@ Asked 2026-12-29 by the user. Today the edge and Apache share a server: one `apa
 
 ## Todo
 
-### [Sprint20 2027-0101] [TO_REVIEW 144] Backlog: file tasks straight on `main`
+### [Sprint20 2027-0101] [REVIEWED 2027-0101 claude-opus-5-6] Backlog: file tasks straight on `main`
 
 Asked 2027-01-01 by the user. Of the last 21 pull requests, 6 changed only `TASKS.md`, and each ran the full CI twice. GitHub's rules can't exempt a file, so the admin may bypass the pull request rule, and a local hook limits what goes past it. Agents push with the same login, so they could bypass it too. The hook is no protection on GitHub, and `--no-verify` skips it, but a release still needs every check to pass.
 
