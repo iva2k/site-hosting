@@ -26,6 +26,7 @@ from .ssh import repair_console_output, run_streaming_ssh
 SITE_HOSTING_DIR = "/opt/site-hosting"
 SITE_HOSTING_REPO = "https://github.com/iva2k/site-hosting.git"
 PACKAGES = "git python3 python3-yaml ca-certificates"
+DECLINED = 3
 
 
 @dataclass(frozen=True)
@@ -304,6 +305,7 @@ def server_step(
     directory: str = SITE_HOSTING_DIR,
     server_ref: str | None = None,
     otherwise: str = "",
+    exit_on_decline: bool = False,
 ) -> int:
     """Bring the server up to date for its parts; return the exit code.
 
@@ -311,7 +313,8 @@ def server_step(
     password is asked. Otherwise it shows what it would change and, for an
     update of the checkout, the incoming commits with their diff, then
     applies everything as root once the operator says yes. Declining leaves
-    the server as it is and returns 0, so the edge deploy goes on.
+    the server as it is and returns 0 so the edge deploy goes on, or
+    DECLINED when a caller asks to distinguish a refusal from success.
     ``otherwise`` is what the operator can do instead of a fix.
     """
     titles = ", ".join(["packages", *(step.title for step in steps), directory])
@@ -383,7 +386,7 @@ def server_step(
 
     if not ask_yes(f"\nApply these changes on {login.target}?", default=False):
         print("  Server left as it is.")
-        return 0
+        return DECLINED if exit_on_decline else 0
     print()
     rc = run_streaming_ssh(
         cmd,

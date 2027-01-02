@@ -257,7 +257,9 @@ of the following steps in order.
 1. **Approve and tag release** checks `main` again and creates the fixed `vX.Y.Z` at the tested commit.
 2. **Publish** uploads the tested wheel and source archive to PyPI. Only this job can request an identity token.
 3. **Verify published package** downloads both files on Linux and Windows, compares their hashes
-   with CI, installs the wheel with pipx and checks `site-hosting --version`.
+   with CI, installs the wheel with pipx and checks `site-hosting --version`. Each system checks the
+   index independently for at least five minutes if the release still returns 404 or a file is missing.
+   For either index, once both files appear after a timeout, choose **Re-run failed jobs** on the original run.
 4. The final job stages and checks both files and `SHA256SUMS` in a GitHub draft, advances
    `v1` with a lease on the tag object recorded before testing, then publishes the draft.
    Only the two tag-writing jobs have repository write permission.

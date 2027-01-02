@@ -67,7 +67,8 @@ web-check)
   sleep 1
   bin/site-hosting apache test --config "$inventory"
   # From here the names lead to the edge, so its certificate and routes are checked too.
-  SSL_CERT_FILE=/pair/ca.pem bin/site-hosting check "$site" --config "$inventory" --json > /tmp/check
+  # Keep the report in the job log even when check fails and teardown removes the container.
+  SSL_CERT_FILE=/pair/ca.pem bin/site-hosting check "$site" --config "$inventory" --json | tee /tmp/check
   jq -e 'length == 7 and all(.[]; .code == 0)' /tmp/check
   ;;
 third)

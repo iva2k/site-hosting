@@ -64,7 +64,13 @@ def install(options) -> int:
     if inventory.has(name, "mail"):
         steps.append(mail_config.mail_step())
     with session(server["ssh"], options.identity, options.port) as login:
-        return server_step(login, steps, directory=server["directory"], server_ref=options.server_ref)
+        return server_step(
+            login,
+            steps,
+            directory=server["directory"],
+            server_ref=options.server_ref,
+            exit_on_decline=options.exit_on_decline,
+        )
 
 
 def needs(inventory) -> dict:
@@ -242,6 +248,7 @@ def run() -> int:
     setup.add_argument("name", nargs="?", help="server in the inventory (default: its only one)")
     setup.add_argument("--config", default=DEFAULT, help="inventory file or -")
     setup.add_argument("--server-ref", help="release tag, branch or full commit (default: package release)")
+    setup.add_argument("--exit-on-decline", action="store_true", help="exit 3 if the server plan is declined")
     setup.add_argument("-p", "--port", type=int, help="SSH port")
     setup.add_argument("-i", "--identity", help="SSH private key file")
     for name in ("init", "status"):

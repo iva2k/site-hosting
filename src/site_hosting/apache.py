@@ -100,7 +100,7 @@ def listens(port, ports):
 
 @dataclass
 class Record:
-    port: int
+    port: int | None  # apply-conf --shared can run before Apache's port is configured
     hashes: dict[str, str] = field(default_factory=dict)
     parking: dict[str, str] = field(default_factory=dict)
     address: str | None = None  # where the edges on other servers reach Apache
@@ -110,6 +110,8 @@ class Record:
         data = vars(self).copy()
         if not self.address:  # as releases before 1.5.0 read it
             del data["address"], data["edges"]
+        if self.port is None:
+            data = {"hashes": self.hashes}
         write_whole(RECORD, (json.dumps(data, sort_keys=True, indent=2) + "\n").encode())
 
 
@@ -118,13 +120,20 @@ def read_record():
         data = json.loads(RECORD.read_bytes())
         if not isinstance(data, dict):
             return None
+        hashes = data.get("hashes")
+        if not isinstance(hashes, dict) or not all(
+            isinstance(h, str) and re.fullmatch("[0-9a-f]{64}", h) for h in hashes.values()
+        ):
+            return None
+        if set(data) == {"hashes"} and set(hashes) == {SHARED.name}:
+            return Record(None, hashes)
         address, edges = data.pop("address", None), data.pop("edges", [])
         if set(data) != {"port", "hashes", "parking"} or not isinstance(edges, list):
             return None
         for each in [*([address] if address else []), *edges]:
             ipaddress.IPv4Address(each)
-        port, hashes = data["port"], data["hashes"]
-        if type(port) is not int or not 1 <= port <= 65535 or not isinstance(hashes, dict):
+        port = data["port"]
+        if type(port) is not int or not 1 <= port <= 65535:
             return None
         parking = data["parking"]
         if not isinstance(parking, dict) or not all(
@@ -134,11 +143,29 @@ def read_record():
             for host, page in parking.items()
         ):
             return None
-        if all(isinstance(h, str) and re.fullmatch("[0-9a-f]{64}", h) for h in hashes.values()):
-            return Record(port, hashes, parking, address, edges)
+        return Record(port, hashes, parking, address, edges)
     except (FileNotFoundError, ValueError):
         pass
     return None
+
+
+def record_shared(snapshot: Path, *, reloaded: bool) -> None:
+    """Remember only the reviewed copy, including on a repeat of apply-conf --shared."""
+    data = snapshot.read_bytes()
+    if SHARED.is_symlink() or SHARED.read_bytes() != data:
+        raise ValueError(f"{SHARED} changed during apply-conf. Review it again.")
+    record = read_record()
+    if record is None:
+        if RECORD.exists():
+            raise ValueError(f"Cannot update damaged {RECORD}. Review apache status first.")
+        record = Record(None)
+    checksum = hashlib.sha256(data).hexdigest()
+    if record.hashes.get(SHARED.name) == checksum:
+        return
+    if not reloaded:
+        subprocess.run(apache2ctl("configtest"), check=True)
+    record.hashes[SHARED.name] = checksum
+    record.save()
 
 
 def vhost_ports(text):
@@ -443,7 +470,8 @@ def install(options, record=None):
         if old == text:
             if text is None or (path == PAGE and options.page):
                 proposed.hashes.pop(path.name, None)
-            elif managed or path.name in selected or (is_page and PAGE.name in selected):
+            # Older apply-conf --shared installed the exact file without updating the record.
+            elif path == SHARED or managed or path.name in selected or (is_page and PAGE.name in selected):
                 proposed.hashes[path.name] = digest(text)
             continue
         if (
@@ -495,15 +523,18 @@ def install(options, record=None):
         raise ValueError("unexpected parking link: " + str(LINK))
     if link:
         print("Enable", PARK)
-    save_record = proposed != record and (record is not None or not keep_port)
+    save_record = proposed != record and (not keep_port or (record is not None and record.port is not None))
     converted = PORTS in changed or PORTS.read_text("utf-8") == desired[PORTS]
     result = KEPT * skipped
     if options.action == "status":
-        if save_record and not (skipped or link or changed):
-            print(f"{RECORD} is missing or out of date. Run apache install with the same options to write it")
         if custom_vhost:
             check_parking(options.port)
-        record_work = save_record and (not skipped or proposed.parking != previous)
+        shared_hash = record.hashes.get(SHARED.name) if record else None
+        record_work = save_record and (
+            not skipped or proposed.parking != previous or proposed.hashes.get(SHARED.name) != shared_hash
+        )
+        if record_work and not (link or changed):
+            print(f"{RECORD} is missing or out of date. Run apache install with the same options to write it")
         if link or changed or record_work:
             result = 1
     else:
@@ -688,9 +719,10 @@ def manage(options):
         if listen:
             options.port = listen[1]
     if options.port is None:
-        if not record and PARK.is_file() and any(p != 880 for p in vhost_ports(PARK.read_text("utf-8"))):
+        port = record.port if record else None
+        if port is None and PARK.is_file() and any(p != 880 for p in vhost_ports(PARK.read_text("utf-8"))):
             raise ValueError(f"{PARK} uses a non-default port and no valid record exists. Pass --port explicitly")
-        options.port = record.port if record else 880
+        options.port = port if port is not None else 880
     if not 1 <= options.port <= 65535:
         raise ValueError("invalid Apache port")
     if options.action == "test":

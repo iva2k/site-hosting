@@ -1,7 +1,9 @@
 import argparse
 import contextlib
 import io
+import json
 import shlex
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -335,6 +337,115 @@ class Status(unittest.TestCase):
             patch.object(apache.subprocess, "run"),
         ):
             return self.status(action="install", **options)
+
+    def check_shared_upgrades(self, shipped):
+        shared = apache.SHARED
+        resource = apache.resource
+
+        def release(name):
+            return shipped if name == "apache/static-site.conf" else resource(name)
+
+        with patch.object(apache, "resource", release):
+            for version in (1, 2):
+                shipped.write_bytes(f"# later release {version}\n".encode())
+                self.assertEqual(self.install(), 0)
+                self.assertEqual(shared.read_bytes(), shipped.read_bytes())
+                self.assertEqual(self.status(), 0)
+            shared.write_bytes(b"# mine\n")
+            self.assertEqual(self.install(), apache.KEPT)
+            self.assertEqual(shared.read_bytes(), b"# mine\n")
+
+    def test_shared_after_older_apply_conf(self):
+        shared = apache.SHARED
+        for missing in (True, False):
+            with self.subTest(missing=missing):
+                record = apache.read_record()
+                if missing:
+                    del record.hashes[shared.name]
+                    record.save()
+                # Older apply-conf --shared wrote the file but left the record alone.
+                shared.write_bytes(apache.resource("apache/static-site.conf").read_bytes())
+                self.assertEqual(self.status(), 1)
+                self.assertEqual(apache.read_record(), record)
+                self.assertEqual(self.install(), 0)
+                self.assertEqual(
+                    apache.read_record().hashes[shared.name], apache.digest(shared.read_bytes().decode())
+                )
+                self.assertEqual(self.status(), 0)
+                self.check_shared_upgrades(self.root / "shipped.conf")
+
+    def test_shared_record_before_next_install(self):
+        shared = apache.SHARED
+        shipped = self.root / "shipped.conf"
+        for state in ("stale", "missing", "no record"):
+            with self.subTest(state=state):
+                before = apache.read_record()
+                if state == "no record":
+                    apache.RECORD.unlink()
+                elif state == "missing":
+                    del before.hashes[shared.name]
+                    before.save()
+                shipped.write_bytes(f"# via apply-conf {state}\n".encode())
+                shared.write_bytes(shipped.read_bytes())
+                apache.record_shared(shipped, reloaded=True)
+                expected = apache.Record(None) if state == "no record" else before
+                expected.hashes[shared.name] = apache.digest(shipped.read_text())
+                self.assertEqual(apache.read_record(), expected)
+                if state == "no record":
+                    self.assertEqual(set(json.loads(apache.RECORD.read_bytes())), {"hashes"})
+                # No intervening apache install with the same shipped file.
+                self.check_shared_upgrades(shipped)
+
+    def test_shared_refuses_changed_copy_or_damaged_record(self):
+        source = apache.resource("apache/static-site.conf")
+        before = apache.RECORD.read_bytes()
+        apache.SHARED.write_bytes(b"# changed during review\n")
+        with self.assertRaisesRegex(ValueError, "changed during apply-conf"):
+            apache.record_shared(source, reloaded=True)
+        self.assertEqual(apache.RECORD.read_bytes(), before)
+        apache.SHARED.write_bytes(source.read_bytes())
+        apache.RECORD.write_bytes(b"damaged")
+        with self.assertRaisesRegex(ValueError, "damaged"):
+            apache.record_shared(source, reloaded=True)
+        self.assertEqual(apache.RECORD.read_bytes(), b"damaged")
+
+    def test_shared_unchanged(self):
+        record = apache.read_record()
+        record.address, record.edges = "192.0.2.1", ["192.0.2.2"]
+        record.parking = {"example.test": "soon"}
+        del record.hashes[apache.SHARED.name]
+        record.save()
+        source = apache.resource("apache/static-site.conf")
+        with patch.object(apache.subprocess, "run") as run:
+            run.side_effect = subprocess.CalledProcessError(1, "configtest")
+            with self.assertRaises(subprocess.CalledProcessError):
+                apache.record_shared(source, reloaded=False)
+            self.assertEqual(apache.read_record(), record)
+            run.side_effect = None
+            apache.record_shared(source, reloaded=False)
+            record.hashes[apache.SHARED.name] = apache.digest(source.read_bytes().decode())
+            self.assertEqual(apache.read_record(), record)
+            with patch.object(apache.Record, "save") as save:
+                apache.record_shared(source, reloaded=False)
+                save.assert_not_called()
+
+    def test_shared_only_record_keeps_port_unknown(self):
+        self.install(port=8880)
+        apache.RECORD.unlink()
+        apache.record_shared(apache.resource("apache/static-site.conf"), reloaded=True)
+        with self.assertRaisesRegex(ValueError, "--port"):
+            self.install()
+        self.assertEqual(self.install(port=8880), 0)
+        self.assertEqual(apache.read_record().port, 8880)
+
+    def test_shared_record_message_with_unrelated_edit(self):
+        record = apache.read_record()
+        del record.hashes[apache.SHARED.name]
+        record.save()
+        apache.STATUS.write_text("# operator edit\n")
+        self.assertEqual(self.status(), 1)
+        self.assertIn(f"{apache.RECORD} is missing or out of date", self.log.getvalue())
+        self.assertIn(f"Keeping {apache.STATUS}", self.log.getvalue())
 
     def test_shared_upgrade_respects_later_edits(self):
         current = apache.SHARED.read_bytes()

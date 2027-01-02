@@ -236,7 +236,10 @@ domains:
             session.side_effect = login
 
             def install(name):
-                cli.install(argparse.Namespace(name=name, config="x", server_ref=None, port=None, identity=None))
+                options = argparse.Namespace(
+                    name=name, config="x", server_ref=None, port=None, identity=None, exit_on_decline=False
+                )
+                cli.install(options)
                 return step.call_args.args[0], [s.name for s in step.call_args.args[1]]
 
             self.assertEqual(install("router"), ("router.test", []))

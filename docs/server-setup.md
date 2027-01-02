@@ -13,6 +13,12 @@ only for its parts: a server without `web` gets no Apache, and one without `edge
 edge. Run it from your workstation. `site-hosting needs --config FILE` lists the ports to open on each server and the
 DNS records to create, as JSON. It changes nothing and connects to nothing.
 
+For scripts, add `--exit-on-decline` to `site-hosting server install` or `site-hosting edge deploy --server-only`.
+Exit 0 means the plan was empty or the changes succeeded. Exit 3 means you declined (including Enter or EOF at
+confirmation). For a batch, a failed or skipped server takes precedence over a refusal and returns 1.
+By default declining a server plan returns 0 and a normal edge deploy continues. Check the exit code even if
+the checkout already shows the requested version. An earlier run may have stopped before configuring Apache.
+
 ### 1. Apache modules and port
 
 After installing the checkout and enabling headers, review `site-hosting apache status`.
@@ -348,6 +354,10 @@ updates unedited copies. It keeps local edits. To replace an edited copy, review
 `site-hosting apache status --reinstall static-site.conf` and run
 `sudo site-hosting apache install --reinstall static-site.conf`.
 You can still review and apply just the shared file with `site-hosting apply-conf --shared`.
+After a successful reload this records the file's SHA-256 in `/etc/apache2/site-hosting.json`.
+If the file already matches, the command checks Apache's configuration before repairing a missing or stale hash.
+Before the first `apache install`, the record can contain just this hash. Use `--port` on that first install
+if the parking vhost uses a port other than 880.
 The installed copy at /etc/apache2/site-hosting/static-site.conf affects every vhost that includes it.
 Put site-specific header overrides after Include and raise HSTS only after a successful renewal.
 The installer tests the complete Apache configuration and restores the previous copy on failure.
