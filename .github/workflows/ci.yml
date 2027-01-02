@@ -81,7 +81,11 @@ jobs:
         shell: pwsh
         run: |
           .\code.ps1 --no-open
+          # Check initial creation and repair on a second run with an up-to-date install.
+          Remove-Item -LiteralPath .\.venv\Scripts\python3.exe
           .\code.cmd --no-open
+          .\.venv\Scripts\python3.exe -c "from pathlib import Path; import sys; assert Path(sys.prefix).samefile('.venv')"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./poe wheel
       - if: runner.os == 'Linux'
         run: ./code --no-open && ./poe wheel

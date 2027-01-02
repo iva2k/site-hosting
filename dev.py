@@ -21,6 +21,15 @@ try:
     if not python.exists():
         subprocess.run([sys.executable, "-m", "venv", env], check=True)
         stamp.unlink(missing_ok=True)
+    # Windows venv normally supplies only python.exe. Repair cached environments too.
+    python3 = scripts / "python3.exe"
+    if os.name == "nt" and not os.path.lexists(python3):
+        try:
+            python3.hardlink_to(python)
+        except OSError:
+            # Some filesystems do not support hard links. Never overwrite another launcher.
+            with python.open("rb") as source, python3.open("xb") as target:
+                shutil.copyfileobj(source, target)
     if "--setup" in args or not stamp.exists() or stamp.read_bytes() != project:
         stamp.unlink(missing_ok=True)
         subprocess.run([python, "-m", "pip", "install", "--upgrade", "pip>=25.1"], check=True)
