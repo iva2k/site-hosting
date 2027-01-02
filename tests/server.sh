@@ -356,7 +356,7 @@ bin/site-hosting apache install
 [[ ! -e $default ]]
 sleep 1
 bin/site-hosting apache status
-scripts/site-apply-conf.sh --shared --yes
+cmp apache/static-site.conf /etc/apache2/site-hosting/static-site.conf
 # A disposable SSH account for the workstation path, separate from deploy keys.
 useradd -m -s /bin/bash testoperator
 ssh-keygen -q -t ed25519 -N '' -f /credentials/testoperator

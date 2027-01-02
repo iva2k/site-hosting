@@ -34,7 +34,8 @@ class Step:
 
     ``script`` holds bash functions whose names start with ``name``:
     _inspect and _installed print what the part would change, before and with
-    the installed command; _prepare runs before the checkout changes and
+    the installed command. An optional _review shows file differences from the
+    fetched target without running its code. _prepare runs before the checkout changes and
     _install after it, both as root. They print the same status lines as the
     script below.
     """
@@ -113,9 +114,6 @@ inspect_repo() {
     echo "error: $DIR has local changes (git -C $DIR status): commit or drop them, then run this again"
     return
   fi
-  if [ -x "$DIR/bin/site-hosting" ]; then
-    for part in $PARTS; do "${part}_installed"; done
-  fi
   up=$(git ls-remote -- "$url" "refs/tags/$REF" "refs/heads/$REF" 2>/dev/null | cut -f1)
   if [[ $REF =~ ^[0-9a-f]{40}$ ]]; then up=$REF; fi
   if [[ $up == *$'\n'* ]]; then
@@ -131,11 +129,16 @@ inspect_repo() {
   else
     echo "plan: update $DIR from ${head:0:12} to ${up:0:12}, after you read the diff"
     echo "set: upstream=$up"
+    TARGET=$up
+  fi
+  if [ -x "$DIR/bin/site-hosting" ]; then
+    for part in $PARTS; do "${part}_installed"; done
   fi
 }
 
 # Show the exact tree change, including a requested downgrade.
 review() {
+  local part
   exec </dev/null
   g fetch --quiet origin "$TARGET" || return 1
   if ! g merge-base --is-ancestor HEAD "$TARGET" && [ "$ALLOW_BACK" != 1 ]; then
@@ -145,7 +148,10 @@ review() {
   echo "set: count=$(g rev-list --count "HEAD...$TARGET")"
   echo "diff:"
   g --no-pager log --oneline --left-right "HEAD...$TARGET" &&
-    g --no-pager diff HEAD "$TARGET"
+    g --no-pager diff HEAD "$TARGET" || return 1
+  for part in $PARTS; do
+    if declare -F "${part}_review" >/dev/null; then "${part}_review" || return 1; fi
+  done
 }
 
 apply() {
@@ -259,7 +265,7 @@ def parse_server_report(text: str) -> ServerReport:
         if sep and kind == "set":
             key, _, value = msg.partition("=")
             report.values[key] = value
-        elif sep and kind in ("ok", "plan", "warn", "error"):
+        elif sep and kind in ("ok", "plan", "warn", "error", "detail"):
             report.lines.append((kind, msg))
         elif stripped:
             report.other.append(stripped)
@@ -286,7 +292,7 @@ def run_captured_ssh(cmd: list[str], script: str, timeout: int = 300) -> tuple[i
 
 def print_server_lines(report: ServerReport) -> None:
     """Print a report's status lines, one per line, with a short label."""
-    labels = {"ok": "ok  ", "plan": "todo", "warn": "warn", "error": "FAIL"}
+    labels = {"ok": "ok  ", "plan": "todo", "warn": "warn", "error": "FAIL", "detail": "    "}
     for kind, msg in report.lines:
         print(f"  {labels[kind]}  {msg}")
 

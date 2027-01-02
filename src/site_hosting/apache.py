@@ -24,12 +24,13 @@ LINK = APACHE / "sites-enabled/000-parking.conf"
 PAGE = Path("/var/www/site-hosting-parking/index.html")
 PORTS = APACHE / "ports.conf"
 STATUS = APACHE / "mods-available/status.conf"
+SHARED = APACHE / "site-hosting/static-site.conf"
 PARKING_LOG = Path("/var/log/apache2/parking.log")
 RECORD = APACHE / "site-hosting.json"
 # Only on a server whose edge is another one: Apache's address for it, and nobody else let in.
 EDGE = APACHE / "conf-enabled/site-hosting-edge.conf"
 LISTENER_PREFIX = "# Added by site-hosting\nListen 127.0.0.1:"
-# What 1.0.0 and 1.1.0 wrote. Only they left no record, so this list is complete. Never update it with a template.
+# What 1.0.0 and 1.1.0 wrote before the parking record. Never update these with a template.
 OLD_PAGE = "<!doctype html><title>Site pending</title><p>Site pending</p>\n"
 OLD_VHOST = """<VirtualHost *:{port}>
     ServerName parking.invalid
@@ -65,6 +66,11 @@ OLD_HASHES = {
     "index.html": "dae33da9c1519fec9b6761daa92b2f2d582f5d0d78cf1ef5062a7a0392bbc7b5",  # 1.1.0's page
     "status.conf": "e4dddc8215c7e2e87c2817303f8393ec98ce61e5520886c6d8cfd18bf53ed9ac",
     "robots.txt": "331ea9090db0c9f6f597bd9840fd5b171830f6e0b3ba1cb24dfa91f0c95aedc1",
+}
+# apply-conf --shared left no record. These are the two copies shipped through 1.5.0.
+OLD_SHARED = {
+    "b1815634436d3b944c90c5f8a0c998dddddae0711c832344ffc972e005a78ca9",
+    "c32f95db61c9fdf98308f1b09e6c3b0f8e7db54700adc1113388625027042c75",
 }
 KEPT = 3  # exit code: nothing to do except files the operator changed, which stay
 
@@ -144,6 +150,8 @@ def owned(record, path, old):
     """A partial record can sit next to untouched files from 1.0.0 or 1.1.0."""
     if record and record.hashes.get(path.name) == digest(old):
         return True
+    if path == SHARED:
+        return (not record or path.name not in record.hashes) and digest(old) in OLD_SHARED
     if path == PARK:
         return any(
             old == vhost.format(port=port, root=PAGE.parent, page=PAGE)
@@ -284,6 +292,7 @@ def settings(port, parking, remove_listen=None, address=None, edges=()):
         PORTS: ports,
         EDGE: edge_config(port, ports, address, edges) if address else None,
         STATUS: "# Keep mod_status available without a public handler.\nExtendedStatus On\n",
+        SHARED: resource("apache/static-site.conf").read_bytes().decode(),
         PAGE.with_name("robots.txt"): "User-agent: *\nDisallow: /\n",
     }
 

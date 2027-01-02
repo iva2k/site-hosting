@@ -13,6 +13,9 @@ README says how the pieces fit, and [docs/architecture.md](docs/architecture.md)
 4. Every part can be installed, shows what an install would change without changing it, and can be checked.
 5. Only what two parts really use goes into the core.
 
+When a release needs another step on a server, add it to that part's `server install` plan and apply it
+under the same approval. Include it in the repeat-run tests. A note in the upgrade instructions alone is insufficient.
+
 ## Branches and pull requests
 
 **File new tasks** with `./poe file-tasks rows.md` from any branch, even while pull requests are open.
