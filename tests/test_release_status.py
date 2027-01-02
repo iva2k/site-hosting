@@ -16,6 +16,7 @@ class ReleaseStatus(unittest.TestCase):
             id=4, event="push", status="waiting", head_sha=self.head, html_url="run-link", display_title="CI"
         )
         self.runs = [self.run]
+        self.pending = [{"environment": {"name": "release"}}]
         names = ["iva2k_site_hosting-1.10.0-py3-none-any.whl", "iva2k_site_hosting-1.10.0.tar.gz"]
         self.files = [dict(filename=n, digests={"sha256": "abc"}, yanked=False) for n in names]
         self.public = dict(
@@ -38,6 +39,10 @@ class ReleaseStatus(unittest.TestCase):
             return {"workflow_runs": [rehearsal, *self.runs]}
         if path == "commits/backlog":
             return {"parents": [{"sha": "tested"}], "files": [{"filename": "TASKS.md"}]}
+        if path == "commits/new":
+            return {"parents": [{"sha": "tested"}], "files": [{"filename": "src/change.py"}]}
+        if path == "actions/runs/4/pending_deployments":
+            return self.pending
         if path == "actions/runs/4/jobs?per_page=100":
             return {
                 "jobs": [
@@ -130,7 +135,53 @@ class ReleaseStatus(unittest.TestCase):
             # After completion, follow main again.
             self.public = published
             with patch.object(release, "pypi", return_value=self.files):
-                self.assertEqual(release.current_run(release.release_state())["id"], 5)
+                current, blocker = release.current_run(release.release_state())
+                self.assertIsNone(blocker)
+                self.assertEqual(current["id"], 5)
+
+    def test_waiting_approval_blocks_new_main(self):
+        self.tags = {}
+        self.head = "new"
+        self.runs.insert(0, dict(self.run, id=5, head_sha="new", status="pending", html_url="new-link"))
+        self.check(None, 0, "Cancel run 4", "run-link", "run 5 is blocked")
+        with (
+            patch.object(release, "github", self.github),
+            patch.object(release.subprocess, "run") as write,
+            patch("sys.stdout", io.StringIO()) as out,
+            patch("sys.stderr", io.StringIO()) as warning,
+        ):
+            release_run.select_run(False)
+            self.assertIn("Cancel run 4", warning.getvalue())
+            self.assertIn("run-link", warning.getvalue())
+            self.assertEqual(out.getvalue().strip(), "5")
+            with self.assertRaisesRegex(RuntimeError, "Cancel run 4"):
+                release_run.select_run(True)
+            write.assert_not_called()
+
+    def test_pending_run_does_not_displace_valid_approval(self):
+        self.tags = {}
+        self.head = "backlog"
+        self.runs.insert(
+            0,
+            dict(
+                self.run,
+                id=5,
+                event="workflow_dispatch",
+                head_sha="backlog",
+                status="pending",
+                html_url="new-link",
+            ),
+        )
+        self.check(None, 0, "review deployments at run-link")
+        self.head = "new"
+        self.runs[0].update(head_sha="new")
+        self.tags["v1.9.0"] = "tested"
+        self.pending = [{"environment": {"name": "pypi"}}]
+        self.check(None, 0, "review deployments at run-link")
+        self.pending = []
+        self.check(None, 0, "CI pending", "new-link")
+        self.run.update(status="completed", conclusion="cancelled")
+        self.check(None, 0, "CI pending", "new-link")
 
     def test_incomplete_publication(self):
         self.run.update(status="completed", conclusion="success")

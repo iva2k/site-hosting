@@ -9,7 +9,12 @@ from . import release_status as release
 
 def select_run(retry):
     state = release.release_state()
-    run = release.current_run(state)
+    run, blocker = release.current_run(state)
+    if blocker:
+        if retry:
+            raise RuntimeError(blocker)
+        # Keep stdout reserved for the ID consumed by watch-release.sh.
+        print(blocker, file=sys.stderr)
     if not run:
         raise RuntimeError("No production CI run found for main. Check Actions before retrying.")
     if retry:

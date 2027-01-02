@@ -73,30 +73,64 @@ class Release:
         return self.fixed if self.problem else None
 
 
+def backlog_parent(head):
+    commit = github(f"commits/{head}")
+    if len(commit["parents"]) != 1 or any(f["filename"] not in BACKLOG for f in commit["files"]):
+        return None
+    return commit["parents"][0]["sha"]
+
+
+def queued_run(run, runs):
+    waiting = next((r for r in runs if r["status"] == "waiting"), None)
+    if not waiting:
+        return run, None
+    # Another manual run can queue behind a valid approval at the same commit
+    # or across backlog-only changes. Follow that approval instead.
+    head = run["head_sha"]
+    while head and head != waiting["head_sha"]:
+        head = backlog_parent(head)
+    if head:
+        return waiting, None
+    # A PyPI approval during migration is after the tag and can still succeed.
+    pending = github(f"actions/runs/{waiting['id']}/pending_deployments")
+    if not any(item["environment"]["name"] == "release" for item in pending):
+        return (waiting if pending else run), None
+    return run, (
+        f"Cancel run {waiting['id']} waiting for approval at {waiting['html_url']}. "
+        f"Code changed on main. Approval would fail and run {run['id']} is blocked."
+    )
+
+
 def current_run(state):
+    """Return the production run to follow and any action needed to unblock it."""
     head = state.unfinished_tag or state.head
     path = "actions/workflows/ci.yml/runs?branch=main&per_page=100"
     if state.unfinished_tag:
         # The newest green push can have skipped publication. Only retry the approved build.
         path += f"&head_sha={head}"
-    runs = github(path)["workflow_runs"]
+    runs = [
+        run
+        for run in github(path)["workflow_runs"]
+        if run["event"] == "push"
+        or (run["event"] == "workflow_dispatch" and "testpypi" not in run["display_title"].lower())
+    ]
     # Backlog pushes skip CI. Follow only those commits to find the tested revision.
-    while True:
-        for run in runs:
-            if run["head_sha"] != head or run["event"] not in ("push", "workflow_dispatch"):
-                continue
-            if run["event"] == "push" or "testpypi" not in run["display_title"].lower():
-                return run
+    while head:
+        run = next((r for r in runs if r["head_sha"] == head), None)
+        if run:
+            if not state.unfinished_tag and run["status"] in ("pending", "queued", "requested"):
+                return queued_run(run, runs)
+            return run, None
         if state.unfinished_tag:
-            return None
-        commit = github(f"commits/{head}")
-        if len(commit["parents"]) != 1 or any(f["filename"] not in BACKLOG for f in commit["files"]):
-            return None
-        head = commit["parents"][0]["sha"]
+            break
+        head = backlog_parent(head)
+    return None, None
 
 
 def progress(state):
-    run = current_run(state)
+    run, blocker = current_run(state)
+    if blocker:
+        return blocker
     if run:
         url = run["html_url"]
         if run["status"] == "waiting":

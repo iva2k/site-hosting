@@ -262,8 +262,10 @@ of the following steps in order.
    `v1` with a lease on the tag object recorded before testing, then publishes the draft.
    Only the two tag-writing jobs have repository write permission.
 
-Production runs are serialized. If a newer merge supersedes a pending release, cancel the old
-run and watch the new one. Before tagging, only backlog edits may advance `main`. After tagging,
+Production runs are serialized. If a newer merge supersedes an approval, `./poe release-status`
+and `./poe release-watch` link to the older run. Open that link and choose **Cancel workflow**
+to unblock the new run. The watcher keeps following the new run. Neither command cancels anything.
+Before tagging, only backlog edits may advance `main`. After tagging,
 the tested commit must remain in the history of `main`. An unexpected change to `v1` stops the run
 in either case. Review the refs before retrying. Never force a fixed tag or bypass the lease.
 
