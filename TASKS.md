@@ -384,6 +384,8 @@ Asked 2027-01-01 by the user. Today a release is a `[HUMAN]` task with a long co
 
 ### [Bugs] [TO_REVIEW 146]
 
+### [Sprint22] [TO_REVIEW 146] Fixes
+
 * [x] 146 | P2 | [BUG] Make the Windows development environment provide `python3`. #### The Bash starter can hang in MSYS2 after the WindowsApps `python3` alias runs Python. Have the `code` starters add `python3.exe` beside the Windows environment's `python.exe` on new and existing installs, including when setup is already current. Keep existing launchers. Let Bash start setup without relying on that alias when a working `python` is available. / Check: verify the interpreter and environment under both names, repeat setup, and check `--no-open` in MSYS2, Git Bash, cmd and PowerShell. RESULT 2027-0101: Shared Windows setup adds a missing python3.exe as a hard link or a copy. Bash prefers the project interpreter on Windows, then python. Verified fresh MSYS2 setup, repair from all four shells, preservation of an existing launcher, the copy fallback and Linux setup. Added a Windows CI check. |
 
 * [ ] 147 | P3 | [BUG] Show which check failed in the separate web server test. #### In CI run 53224420355, attempt 1, `tests/pair.sh web-check` passed the Apache tests and failed at line 70. The check wrote JSON to `/tmp/check`, then the shell exited and teardown discarded the details. The same commit passed on retry. Print the failing checks before cleanup and preserve the failure status. / Check: force a failed check in the throwaway stack and verify the log identifies it, the job fails and the stack still comes down. |
