@@ -213,15 +213,20 @@ the diff before approving. Rolling back v1 alone leaves fixed releases unchanged
 Site repos call `@v1`. Moving that tag changes the workflows for every caller on its next run.
 Breaking changes, such as removing an input, get `v2`. Each site switches when its caller is updated.
 
-1. Push a branch and open a pull request against `main`. Merge after **Lint** and **Test** pass.
-   The [main ruleset](.github/rulesets/main.json) requires both checks on an up-to-date pull request
-   and zero approvals. Once applied, the admin bypass covers **every rule in that ruleset**.
-   GitHub cannot limit that bypass to particular files. The local pre-push hook checks each commit,
-   but a client can skip it. The separate [history ruleset](.github/rulesets/history.json) blocks
-   force pushes and deletion of `main` even for admins.
-   Pull requests always run CI. Pushes to `main` skip CI only for changes confined to the root
-   `TASKS.md`, `DONE_TASKS.md` and `CHANGELOG.md`. A release still runs every check and tags the
-   tested commit if `main` advances only through backlog commits during the run.
+1. Push a branch and open a pull request against `main`. Tick completed tasks in the commits that do the work.
+   Bring the branch up to date with `main` and merge after **Lint** and **Test** pass. No approval is required.
+
+   File new tasks at any time with `./poe file-tasks rows.md`, even with open pull requests.
+   Run `./poe file-tasks --help` for example rows. The command pushes them directly to `main` from a temporary
+   worktree. Merge `origin/main` into open PR branches afterwards.
+
+   Only the root `TASKS.md`, `DONE_TASKS.md` and `CHANGELOG.md` may go straight to `main`. The local pre-push
+   hook checks each commit. Never use `--no-verify`. The admin bypass covers **every rule** in the
+   [pull request ruleset](.github/rulesets/main.json). GitHub cannot limit it to particular files.
+   The [history ruleset](.github/rulesets/history.json) blocks force pushes and deletion of `main` even for admins.
+
+   Pull requests always run CI. Backlog-only pushes to `main` skip CI. A release still runs every check
+   and tags the tested commit if `main` advances only through backlog commits during the run.
 2. Before the first release of the composite actions, CI compares both reusable workflows and
    `.github/actions/` with the commit tested by the dummy site in [#019]. If they differ, pin
    **both** dummy callers to the candidate's full SHA. Verify the upload from a subdirectory and

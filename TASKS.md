@@ -332,9 +332,7 @@ Asked 2026-12-29 by the user. Today the edge and Apache share a server: one `apa
 
 * [x] 102 | P3 | [HUMAN] Release 1.5.0, with websites on a server apart from the edge. #### After the sprint's pull request, which also sets the version to 1.5.0, is merged. As [#071]. / CMD: `git fetch -q origin && git grep -q '^version = "1.5.0"' origin/main -- pyproject.toml && run=$(gh workflow run ci.yml --ref main -f target=pypi) && bash .github/scripts/watch-release.sh "$run"` / CHECK: `git ls-remote --exit-code origin refs/tags/v1.5.0 && curl -sf -o /dev/null https://pypi.org/pypi/iva2k-site-hosting/1.5.0/json` / RESULT 2026-1230: Handed the post-merge release, approval and verification steps to the user. The release is still pending. Run CHECK to confirm publication. | 095, 100, 101, 118, 119, 120, 121, 122, 123, 124, 128, 129, 131
 
-## Todo
-
-### [Sprint20 2027-0101] [TO_REVIEW 135] Backlog: file tasks straight on `main`
+### [Sprint20 2027-0101] [REVIEWED 2027-0101 claude-opus-5-6] Backlog: file tasks straight on `main`
 
 Asked 2027-01-01 by the user. Of the last 21 pull requests, 6 changed only `TASKS.md`, and each ran the full CI twice. GitHub's rules can't exempt a file, so the admin may bypass the pull request rule, and a local hook limits what goes past it. Agents push with the same login, so they could bypass it too. The hook is no protection on GitHub, and `--no-verify` skips it, but a release still needs every check to pass.
 
@@ -350,9 +348,11 @@ Decided the same day: whatever people or agents run in this repo is a poe task, 
 
 * [x] 135 | P2 | [HUMAN] Turn on the bypass on GitHub. #### After the merge of [#134]. The second ruleset goes with it. Run it on the updated `main`. `./code` comes first because it turns on the pre-push hook of [#133], and without the hook nothing would stop a push of code to `main` once the bypass is on. / CMD: `git switch main && git pull --ff-only && ./code --no-open && ./poe github-settings` / CHECK: `test "$(git config core.hooksPath)" = .githooks && ./poe github-settings --check` RESULT 2027-0101: Verified the local hooks path and executable pre-push hook. The read-only settings check passed on GitHub with the admin bypass active and main protected against force pushes and deletion. | 133, 134, 143
 
-* [ ] 136 | P2 | [DOCS] Change the rules for filing tasks. #### In `AGENTS.md`, "Branches and pull requests": tasks are filed with `./poe file-tasks` at any time, whatever branches are open. Only the backlog files may go straight to `main`, and never with `--no-verify`. Ticking a task stays in the commit of its work, on the branch. Drop the paragraph "New tasks while a branch is open". Also in the README, "Versioning", step 1. / Check: file one real task with the command, and see that no CI run starts. | 135, 144
+* [x] 136 | P2 | [DOCS] Change the rules for filing tasks. #### In `AGENTS.md`, "Branches and pull requests": tasks are filed with `./poe file-tasks` at any time, whatever branches are open. Only the backlog files may go straight to `main`, and never with `--no-verify`. Ticking a task stays in the commit of its work, on the branch. Drop the paragraph "New tasks while a branch is open". Also in the README, "Versioning", step 1. / Check: file one real task with the command, and see that no CI run starts. RESULT 2027-0101: Updated AGENTS.md and README Versioning. After the hook and GitHub settings check passed, ./poe file-tasks filed [#147] under Bugs. GitHub confirmed ecc3198 changed only TASKS.md and had zero workflow runs and zero check runs. All 14 filing and settings tests passed. | 135, 144
 
 * [x] 144 | P2 | [BUG] Let `file-tasks` accept another repo's task in a row's text. #### Review of [#133], 2027-01-01. `parse()` in `devtools/file_tasks.py` refuses a row whose title or details say `owner/repo#123` or `example.com#012` ("Use [#123] or [#@name]"), though `examples/AGENTS.md`, "Blockers in other repos", asks for that form in the text too, and `blocked_by` accepts it. / Accept in the text the same names that `blocked_by` accepts, and keep refusing a bare `#123`. / Check: unit tests for both forms in the text, and for a bare `#123` at the start of the text, after a space and after a parenthesis. RESULT 2027-0101: Shared the cross-repo reference pattern with blocked_by. Tests confirm both forms survive filing and bare local references still fail in all three positions. The offline suite passed with one skip. | 133
+
+## Todo
 
 ### [Sprint21] Releases: a new version on `main` is the request, and one approval releases it
 
