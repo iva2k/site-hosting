@@ -15,8 +15,22 @@ README says how the pieces fit, and [docs/architecture.md](docs/architecture.md)
 
 ## Branches and pull requests
 
-GitHub refuses a direct push to `main`: a change needs a pull request whose Lint and Test checks are green and whose
-branch is up to date with `main` ([the ruleset](.github/rulesets/main.json)). No approval is needed; the user merges.
+**File new tasks** with `./poe file-tasks rows.md` from any branch, even while pull requests are open.
+Omit the filename to read from stdin. The default section is `Bugs`. Use `--section NAME` for another existing
+group under Todo. See `./poe file-tasks --help` for the row format. Give each new row a placeholder such as
+`@first` and refer to it as `[#@first]` in text or `@first` in `blocked_by`.
+
+The command allocates IDs from the latest `origin/main`, commits the new rows in a temporary worktree and
+pushes them straight to `main`. It leaves your branch, index and working files alone. Merge `origin/main`
+into the branch before working on the new tasks or merging an open pull request.
+
+Only the root `TASKS.md`, `DONE_TASKS.md` and `CHANGELOG.md` may go directly to `main`. Run `./code --no-open`
+to enable the pre-push hook. If setup keeps your custom hooks, make sure your pre-push hook passes Git's
+arguments and input to `.githooks/pre-push` and stops the push if it fails.
+Never use `--no-verify`. Tick a task and record its result in the same commit as its work on the branch.
+
+**Other changes go through a pull request.** The [ruleset](.github/rulesets/main.json) requires green Lint and
+Test checks on a branch up to date with `main`. GitHub requires no approving reviews. The user merges.
 
 1. **Before the first edit,** look at the branch: `git status -sb`. On `main`, run `git pull --ff-only` and then
    `git switch -c Sprint<N>`: one branch per sprint. A task outside a sprint gets a branch of its own,
@@ -31,10 +45,6 @@ branch is up to date with `main` ([the ruleset](.github/rulesets/main.json)). No
    a rebase would replace them. A long sprint can merge in parts, when every finished task leaves `main` working; go on
    with a new branch from `main`.
 6. **Afterwards,** `git switch main` and `git pull --ff-only`.
-
-**New tasks while a branch is open:** one contributor works here now, with one pull request at a time, so follow-up
-tasks go into that branch. As soon as a second branch or pull request is open, file new tasks on `main` first, in a
-small pull request that changes only `TASKS.md`: two branches that take the same id can merge without a conflict.
 
 A merge releases nothing: `v1` and the package on PyPI move only with a manual release (README, "Versioning").
 
@@ -52,15 +62,16 @@ A merge releases nothing: `v1` and the package on PyPI move only with a manual r
   server, and never looks for a client's own data.
 - **`examples/AGENTS.md` is shared:** site repos keep everything above its "This server" marker unchanged and write
   their own part below it. Edit the shared part here, and keep it server-agnostic.
-- **Callers pin `@v1`.** Changes reach `main` by pull request ("Branches and pull requests" above). Moving `v1`
+- **Callers pin `@v1`.** Workflow changes reach `main` by pull request ("Branches and pull requests" above). Moving `v1`
   requires a separate manual CI run on `main` with explicit release approval. Check README "Versioning"
   for the cross-repo rehearsal and rollback. A breaking change gets `v2`.
 - `scripts/` run as root on servers: keep them small, reviewed, and passing `shellcheck` (CI's Lint job).
 - Use LF line endings.
 - Add each new command for working on this repo, including GitHub operations, as a poe task with help text.
   Run `./code --no-open` for setup. Bare `./poe` lists the tasks, and `./poe <task>` runs one without activation.
-- Push, open a pull request and merge only when the user asks. Commit only when they ask, or when they ask for a whole
-  sprint: then one commit per finished task. Never commit on `main`.
+- Filing new tasks with `./poe file-tasks` includes the backlog commit and push. Otherwise, push, open a pull request
+  and merge only when the user asks. Commit only when they ask or when they request a whole sprint, one commit per
+  finished task. Never commit on the local `main` branch.
 - Work is tracked in `TASKS.md`, `DONE_TASKS.md` and `CHANGELOG.md` at the repo root, in the format and with the rules
   of [examples/AGENTS.md](examples/AGENTS.md), "Backlog: TASKS.md and CHANGELOG.md".
 - **A review ends.** A finding reopens a finished sprint only if the sprint's own change is incomplete, broke something that worked, or
