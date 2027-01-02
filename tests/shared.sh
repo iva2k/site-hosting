@@ -18,10 +18,37 @@ grep -iq 'Cache-Control: no-cache' /tmp/headers
 grep -iq 'Content-Encoding: gzip' /tmp/headers
 page www.example.test assets/favicon.svg > /tmp/headers
 grep -iq 'max-age=604800' /tmp/headers
+record=/etc/apache2/site-hosting.json
+cp "$record" /tmp/before-shared.json
 printf '\nInvalidDirective\n' >> "$src"
 if scripts/site-apply-conf.sh --shared --yes >/dev/null 2>&1; then exit 1; fi
 grep -q InvalidDirective "$shared" && exit 1
+cmp /tmp/before-shared.json "$record"
 cp "$shared" "$src"
+# Install one release by hand. The very next install already ships a different file.
+cp "$src" /tmp/original-shared.conf
+echo '# applied separately' >> "$src"
+scripts/site-apply-conf.sh --shared --yes
+cmp "$src" "$shared"
+cp "$record" /tmp/after-shared.json
+cp /tmp/before-shared.json "$record"
+scripts/site-apply-conf.sh --shared --yes
+cmp /tmp/after-shared.json "$record"
+for release in 1 2; do
+  echo "# later release $release" >> "$src"
+  bin/site-hosting apache install
+  cmp "$src" "$shared"
+  bin/site-hosting apache status
+done
+echo '# local edit' >> "$shared"
+cp /tmp/original-shared.conf "$src"
+rc=0
+bin/site-hosting apache install || rc=$?
+[[ $rc == 3 ]]
+grep -Fx '# local edit' "$shared"
+scripts/site-apply-conf.sh --shared --yes
+cmp "$src" "$shared"
+cmp /tmp/before-shared.json "$record"
 conf=/etc/apache2/sites-available/example.test.conf
 cp "$conf" /tmp/original
 sed -i '/Include /a\    Header always set Strict-Transport-Security "max-age=31536000"' "$conf"

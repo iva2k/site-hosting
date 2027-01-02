@@ -354,6 +354,10 @@ updates unedited copies. It keeps local edits. To replace an edited copy, review
 `site-hosting apache status --reinstall static-site.conf` and run
 `sudo site-hosting apache install --reinstall static-site.conf`.
 You can still review and apply just the shared file with `site-hosting apply-conf --shared`.
+After a successful reload this records the file's SHA-256 in `/etc/apache2/site-hosting.json`.
+If the file already matches, the command checks Apache's configuration before repairing a missing or stale hash.
+Before the first `apache install`, the record can contain just this hash. Use `--port` on that first install
+if the parking vhost uses a port other than 880.
 The installed copy at /etc/apache2/site-hosting/static-site.conf affects every vhost that includes it.
 Put site-specific header overrides after Include and raise HSTS only after a successful renewal.
 The installer tests the complete Apache configuration and restores the previous copy on failure.

@@ -99,7 +99,7 @@ MODULES=""
     assert shared.read_bytes() == old and (target / "version").read_text() == "1.1.0"
     assert update()[0] == 1 and shared.read_bytes() == current
     assert update()[0] == 0
-    # A separate apply-conf --shared can leave the record behind, even with another local edit.
+    # Repair records left by older apply-conf --shared, even with another local edit.
     record = apache.read_record()
     del record.hashes[shared.name]
     record.save()

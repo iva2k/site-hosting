@@ -48,6 +48,25 @@ warn() { echo "$prog: warning: $*" >&2; }
 say()  { printf '\n==> %s\n' "$*"; }
 need() { if [ $# -lt 2 ] || [ -z "$2" ]; then die "$1 needs a value"; fi; }
 
+record_shared() {
+  # Load the record writer shipped with this script, in a checkout or an installed wheel.
+  /usr/bin/python3 -I - "$script_dir" "$tmp/new" "$1" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+
+root = Path(sys.argv[1]).resolve().parent
+source = root.parents[1] if root.name == "data" and root.parent.name == "site_hosting" else root / "src"
+sys.path.insert(0, str(source))
+from site_hosting.apache import record_shared
+
+try:
+    record_shared(Path(sys.argv[2]), reloaded=sys.argv[3] == "reloaded")
+except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    sys.exit(f"Cannot record the shared Apache settings: {error}")
+PY
+}
+
 while [ $# -gt 0 ]; do
   case $1 in
     --shared) shared=1; shift ;;
@@ -109,6 +128,7 @@ fi
 enabled=$shared
 if [ -e "$enabled_dir/$site.conf" ]; then enabled=1; fi
 if [ "$old" != /dev/null ] && [ "$enabled" = 1 ] && cmp -s -- "$old" "$tmp/new"; then
+  if [ "$shared" = 1 ]; then record_shared unchanged; fi
   say "$dst is up to date and enabled; nothing to do"
   exit 0
 fi
@@ -161,4 +181,5 @@ if ! apache2ctl configtest; then
   die "configtest failed. The previous conf is back in place and Apache was not reloaded."
 fi
 systemctl reload apache2
+if [ "$shared" = 1 ]; then record_shared reloaded; fi
 say "Installed $dst and reloaded Apache"
