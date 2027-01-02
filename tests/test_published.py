@@ -28,12 +28,22 @@ class Published(unittest.TestCase):
             index.return_value = files
             self.assertEqual(published.verify("testpypi", out, dist), (out / wheel.name, "1.0.0"))
             index.assert_called_once_with("testpypi", "1.0.0")
-            with patch.object(published.subprocess, "check_output", return_value=manifest) as release:
-                published.verify("pypi", out, dist)
-                self.assertEqual((out / source.name).read_bytes(), source.read_bytes())
-                release.return_value = b"wrong"
-                with self.assertRaisesRegex(ValueError, "GitHub release"):
-                    published.verify("pypi", out, dist)
+            published.verify("pypi", out, dist)
+            self.assertEqual((out / source.name).read_bytes(), source.read_bytes())
+            with patch.object(published, "lookup") as lookup:
+                lookup.return_value = None
+                self.assertTrue(published.prepare("pypi", dist, dist / "both"))
+                self.assertEqual({p.name for p in (dist / "both").iterdir()}, set(files))
+                lookup.return_value = {wheel.name: files[wheel.name]}
+                self.assertTrue(published.prepare("pypi", dist, dist / "partial"))
+                self.assertEqual(list((dist / "partial").iterdir()), [dist / "partial" / source.name])
+                lookup.return_value = files
+                self.assertFalse(published.prepare("pypi", dist, dist / "done"))
+                with self.assertRaisesRegex(ValueError, "already exists"):
+                    published.prepare("testpypi", dist, dist / "test")
+                lookup.return_value = {wheel.name: {"digests": {"sha256": "different"}}}
+                with self.assertRaisesRegex(ValueError, "Conflicting"):
+                    published.prepare("pypi", dist, dist / "bad")
             wheel.write_bytes(b"corrupt")
             with self.assertRaisesRegex(ValueError, "Download differs"):
                 published.verify("testpypi", out, dist)

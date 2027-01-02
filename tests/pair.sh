@@ -29,7 +29,7 @@ END
   # The systemctl of the tests reloads gracefully, which opens the new listener too.
   bin/site-hosting apache install --config "$inventory"
   bin/site-hosting apache status
-  scripts/site-apply-conf.sh --shared --yes
+  cmp apache/static-site.conf /etc/apache2/site-hosting/static-site.conf
   ;;
 edge)
   python3 edge/deploy.py --sites "$inventory" --config tests/edge.yaml --render-only /edge

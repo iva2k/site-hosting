@@ -41,6 +41,7 @@ listens_on_port() {
 
 web_inspect() {
   local off onport files
+  if [ ! -e "$DIR" ]; then echo "plan: install Apache's shared static-site.conf (keep local edits)"; fi
   if [ "${ACCESS[*]}" = "--address 127.0.0.1" ]; then echo "plan: answer only an edge on this server, not at the recorded address"; fi
   if [ ! -f "$PORTS" ]; then
     echo "plan: once apache2 is in: enable modules $MODULES, and Listen $LISTEN in ports.conf instead of Listen 80"
@@ -66,12 +67,35 @@ web_inspect() {
   fi
 }
 
+web_review() {
+  local file=/etc/apache2/site-hosting/static-site.conf old rc source
+  # Only read data from the new commit until the operator has approved it.
+  if [ -n "${TARGET:-}" ]; then
+    g cat-file -e "$TARGET:apache/static-site.conf" 2>/dev/null || return 0
+    source=(g show "$TARGET:apache/static-site.conf")
+  else
+    [ -f "$DIR/apache/static-site.conf" ] || return 0
+    source=(cat "$DIR/apache/static-site.conf")
+  fi
+  if [ -L "$file" ]; then echo "Refusing a symlink at $file"; return 1; fi
+  old=$file
+  if [ ! -e "$old" ]; then old=/dev/null; fi
+  "${source[@]}" |
+    diff -u --label "$file" --label "proposed (local edits are kept)" "$old" -
+  rc=("${PIPESTATUS[@]}")
+  [[ ${rc[0]} == 0 && ${rc[1]} -le 1 ]]
+}
+
 web_installed() {
   local rc=0
   # Only Apache's plan knows if a kept vhost prevents the port change.
   "$DIR/bin/site-hosting" apache status --port "${LISTEN##*:}" "${ACCESS[@]}" |
     sed -nE 's/^Keeping (Listen 127[.]0[.]0[.]1:[0-9]+[.].*--remove-listen [0-9]+)$/warn: keeping \1/p'
   rc=${PIPESTATUS[0]}
+  if [ -z "${TARGET:-}" ] && [ "$rc" != 0 ]; then
+    web_review | sed 's/^/detail: /'
+    if [ "${PIPESTATUS[0]}" != 0 ]; then echo "error: cannot compare the shared Apache settings"; fi
+  fi
   case $rc in
     0) ;;
     3) echo "warn: changed Apache settings stay as they are: review them with $DIR/bin/site-hosting apache status --port ${LISTEN##*:}${ACCESS[*]:+ ${ACCESS[*]}}" ;;
@@ -118,7 +142,7 @@ def web_step(listen: str | None = None, address: str | None = None, edges: Seque
     else:
         access = shlex.join(["--address", address, "--edge", *edges]) if address else ""
         start += f"\nACCESS=({access})\n"
-    return Step("web", "Apache's port", "apache2 git rsync", start + SCRIPT)
+    return Step("web", "Apache's port and shared settings", "apache2 git rsync", start + SCRIPT)
 
 
 def needs(inventory: Inventory) -> tuple[dict[str, list], list]:

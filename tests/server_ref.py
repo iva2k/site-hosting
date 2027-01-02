@@ -1,10 +1,16 @@
 """Exercise the edge server's checkout logic against local fixture releases only."""
 
+import io
 import subprocess
 import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
-from site_hosting.server import SERVER_SCRIPT_BODY
+from site_hosting import apache, server
+from site_hosting.server import SERVER_SCRIPT_BODY, server_step
+from site_hosting.session import Session
+from site_hosting.ssh import SshTools
 from site_hosting.web_server import web_step
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -58,3 +64,45 @@ MODULES=""
     assert "+1.1.0" in script("review", "v1.1.0")
     assert review in script("apply", "v1.1.0")
     assert (target / "version").read_text() == "1.1.0"
+
+    # Use the disposable server's real Apache and the same prompt as over SSH.
+    if not Path("/.dockerenv").exists() or Path.cwd() != Path("/repo"):
+        raise SystemExit("The shared settings test runs only in the disposable server")
+    shared = apache.SHARED
+    current = Path("apache/static-site.conf").read_bytes()
+    old = current.split(b"# The edge on another server,")[0]
+    shared.write_bytes(old)
+    record = apache.read_record()
+    del record.hashes[shared.name]
+    record.save()
+    (repo / "apache").mkdir()
+    (repo / "apache/static-site.conf").write_bytes(current)
+    cli.write_text('#!/bin/sh\nexec /repo/bin/site-hosting "$@"\n')
+    git("add", "apache", "bin")
+    git("commit", "-qm", "shared settings")
+
+    def update(web=True, approve=True):
+        # env NAME=value bash -s runs the generated SSH input locally.
+        login = Session("TEST=local", SshTools("env", None), [], [], None)
+        body = SERVER_SCRIPT_BODY.replace("/usr/local/bin/site-hosting", str(root / "link"))
+        with (
+            redirect_stdout(io.StringIO()) as output,
+            patch.object(server, "SERVER_SCRIPT_BODY", body),
+            patch.object(server, "ask_yes", return_value=approve) as prompt,
+        ):
+            steps = [web_step()] if web else []
+            assert server_step(login, steps, directory=str(target), server_ref="main") == 0, output.getvalue()
+            return prompt.call_count, output.getvalue()
+
+    prompts, log = update(approve=False)
+    assert prompts == 1 and f"--- {shared}" in log and "+<IfDefine SITE_HOSTING_EDGES>" in log, log
+    assert shared.read_bytes() == old and (target / "version").read_text() == "1.1.0"
+    assert update()[0] == 1 and shared.read_bytes() == current
+    assert update()[0] == 0
+    shared.write_bytes(current + b"# operator edit\n")
+    prompts, log = update()
+    assert prompts == 0 and "-# operator edit" in log and shared.read_bytes().endswith(b"# operator edit\n"), log
+    shared.unlink()
+    prompts, log = update(web=False)
+    assert prompts == 0 and "static-site.conf" not in log and not shared.exists(), log
+    assert update()[0] == 1 and shared.read_bytes() == current

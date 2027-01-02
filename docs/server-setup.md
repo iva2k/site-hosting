@@ -68,8 +68,8 @@ Loopback stays open for `apache test`.
 - Open the port in the firewall for the edge alone, as `site-hosting needs` lists it: that also stops the
   connection itself. Keep the port below 1024. A site that `add` creates gets it in its
   vhosts (`<VirtualHost *:880>`); change it yourself in the vhosts of sites that exist already.
-- Apache takes the visitor's address from the edges alone. That is in the [shared settings](#shared-settings), so install
-  them again after an update from a release before 1.5.0: `site-hosting apply-conf --shared`.
+- Apache takes the visitor's address from the edges alone. The server step updates the
+  [shared settings](#shared-settings) that implement this, including on upgrades from before 1.5.0.
 - The address must exist when Apache starts, or Apache doesn't start. If it belongs to a VPN, order the services: for
   WireGuard, `sudo systemctl edit apache2` with `[Unit]`, `After=wg-quick@wg0.service` and
   `Wants=wg-quick@wg0.service`.
@@ -342,8 +342,12 @@ This makes the user `deploy-example-com-app`, the directory `/var/www/example.co
 
 ## Shared settings
 
-Before the first starter vhost, run `site-hosting apply-conf --shared` or
-`sudo /opt/site-hosting/scripts/site-apply-conf.sh --shared`. Read the diff carefully.
+On web servers, `server install` and the server step of `edge deploy` include the shared settings
+in the same review as the checkout. After checkout, `apache install` installs missing settings and
+updates unedited copies. It keeps local edits. To replace an edited copy, review
+`site-hosting apache status --reinstall static-site.conf` and run
+`sudo site-hosting apache install --reinstall static-site.conf`.
+You can still review and apply just the shared file with `site-hosting apply-conf --shared`.
 The installed copy at /etc/apache2/site-hosting/static-site.conf affects every vhost that includes it.
 Put site-specific header overrides after Include and raise HSTS only after a successful renewal.
 The installer tests the complete Apache configuration and restores the previous copy on failure.

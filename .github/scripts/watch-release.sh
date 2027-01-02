@@ -3,6 +3,7 @@
 set -euo pipefail
 
 run=${1:-}
+if [[ -z $run ]]; then run=$(python -m devtools.release_run); fi
 run=${run%$'\r'}
 if [[ $run =~ ^(https://github\.com/iva2k/site-hosting/actions/runs/)?([0-9]+)$ ]]; then
   id=${BASH_REMATCH[2]}
@@ -22,7 +23,7 @@ while :; do
     case $status in
       waiting)
         environment=$(gh api "repos/{owner}/{repo}/actions/runs/$id/pending_deployments" --jq '.[].environment.name' || true)
-        echo "Approval needed. Review the release and SHA256SUMS."
+        echo "Approval needed. Review the commits and SHA256SUMS in the run summary."
         echo "Open Review deployments, select ${environment:-the pending environment}, then choose Approve and deploy."
         ;;
       completed) echo "CI finished with $conclusion" ;;

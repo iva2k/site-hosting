@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,38 +14,59 @@ import urllib.error
 import urllib.request
 
 
-def index_files(target, version):
+def lookup(target, version):
     host = {"testpypi": "test.pypi.org", "pypi": "pypi.org"}[target]
     url = f"https://{host}/pypi/iva2k-site-hosting/{version}/json"
+    try:
+        with urllib.request.urlopen(url, timeout=15) as response:
+            return {item["filename"]: item for item in json.load(response)["urls"]}
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        return None
+
+
+def prepare(target, dist=Path("dist"), packages=Path("packages")):
+    """A partial production upload is recoverable only if the existing files match."""
+    (wheel,) = dist.glob("*.whl")
+    version = wheel.name.split("-")[1]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Invalid distribution version")
+    names = [f"iva2k_site_hosting-{version}-py3-none-any.whl", f"iva2k_site_hosting-{version}.tar.gz"]
+    expected = {name: hashlib.sha256((dist / name).read_bytes()).hexdigest() for name in names}
+    if (dist / "SHA256SUMS").read_bytes() != "".join(f"{v}  {k}\n" for k, v in expected.items()).encode():
+        raise ValueError("Artifacts differ from the tested build")
+    files = lookup(target, version)
+    if target == "testpypi" and files is not None:
+        raise ValueError(f"Version {version} already exists on TestPyPI")
+    for name, item in (files or {}).items():
+        if item.get("yanked") or expected.get(name) != item["digests"]["sha256"]:
+            raise ValueError(f"Conflicting {target} file: {name}")
+    missing = expected.keys() - (files or {}).keys()
+    packages.mkdir()
+    for name in missing:
+        shutil.copyfile(dist / name, packages / name)
+    return bool(missing)
+
+
+def index_files(target, version):
     # A newly uploaded version may briefly return 404 or just the first file.
     for attempt in range(12):
         if attempt:
             time.sleep(5)
-        try:
-            with urllib.request.urlopen(url, timeout=15) as response:
-                files = json.load(response)["urls"]
-        except urllib.error.HTTPError as error:
-            if error.code != 404:
-                raise
-            continue
-        if len(files) >= 2:
-            return {item["filename"]: item for item in files}
-    raise RuntimeError(f"Both distributions did not appear at {url}")
+        files = lookup(target, version)
+        if files and len(files) >= 2:
+            return files
+    raise RuntimeError(f"Both distributions did not appear on {target} for {version}")
 
 
 def verify(target, directory, dist=Path("dist")):
     (wheel,) = dist.glob("*.whl")
     version = wheel.name.split("-")[1]
     manifest = (dist / "SHA256SUMS").read_bytes()
-    if target == "pypi":
-        release = subprocess.check_output(
-            ["gh", "release", "download", f"v{version}", "-p", "SHA256SUMS", "-O", "-"]
-        )
-        if release != manifest:
-            raise ValueError("GitHub release checksums differ from CI")
     files = index_files(target, version)
     expected = {name: digest for digest, name in (line.split() for line in manifest.decode().splitlines())}
-    if {name: item["digests"]["sha256"] for name, item in files.items()} != expected:
+    if {name: item["digests"]["sha256"] for name, item in files.items() if not item.get("yanked")} != expected:
         raise ValueError(f"{target} checksums differ from CI")
     for name, digest in expected.items():
         with urllib.request.urlopen(files[name]["url"], timeout=30) as response:
@@ -69,7 +92,11 @@ def install(wheel, version):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
-        if sys.argv[1:] == ["--check-rehearsal"]:
+        if sys.argv[1:] == ["--prepare"]:
+            upload = prepare(os.environ["TARGET"])
+            with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                print(f"upload={str(upload).lower()}", file=out)
+        elif sys.argv[1:] == ["--check-rehearsal"]:
             verify("testpypi", Path(tmp))
         else:
             install(*verify(os.environ["TARGET"], Path(tmp)))

@@ -223,6 +223,7 @@ class Status(unittest.TestCase):
             PAGE=root / "page/index.html",
             PORTS=root / "ports.conf",
             STATUS=root / "mods-available/status.conf",
+            SHARED=root / "site-hosting/static-site.conf",
         )
         for name, path in paths.items():
             mock = patch.object(apache, name, path)
@@ -334,6 +335,26 @@ class Status(unittest.TestCase):
             patch.object(apache.subprocess, "run"),
         ):
             return self.status(action="install", **options)
+
+    def test_shared_upgrade_respects_later_edits(self):
+        current = apache.SHARED.read_bytes()
+        old = current.split(b"# The edge on another server,")[0]
+        record = apache.read_record()
+        del record.hashes[apache.SHARED.name]
+        record.save()
+        apache.SHARED.write_bytes(old)
+        self.assertEqual(self.status(), 1)
+        self.assertIn("SITE_HOSTING_EDGES", self.log.getvalue())
+        self.assertEqual(self.install(), 0)
+        self.assertEqual(apache.SHARED.read_bytes(), current)
+        self.assertEqual(self.status(), 0)
+        # Once recorded, even reverting to an earlier release is a local edit.
+        apache.SHARED.write_bytes(old)
+        self.assertEqual(self.install(), apache.KEPT)
+        self.assertIn("--reinstall static-site.conf", self.log.getvalue())
+        self.assertEqual(apache.SHARED.read_bytes(), old)
+        self.assertEqual(self.install(reinstall=["static-site.conf"]), 0)
+        self.assertEqual(apache.SHARED.read_bytes(), current)
 
     def test_edge_on_another_server(self):
         ports, record = apache.PORTS.read_text(), apache.RECORD.read_text()
