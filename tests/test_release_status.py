@@ -3,6 +3,7 @@ import io
 import unittest
 from unittest.mock import patch
 
+from devtools import release_run
 from devtools import release_status as release
 
 
@@ -68,6 +69,24 @@ class ReleaseStatus(unittest.TestCase):
         self.check("1.10.0", 1, "failed (Publish)", "run-link")
         self.run.update(status="in_progress")
         self.check(None, 0, "watch run-link")
+
+    def test_find_and_retry_only_failed_production_jobs(self):
+        self.head = "backlog"
+        with (
+            patch.object(release, "github", self.github),
+            patch.object(release.subprocess, "run") as rerun,
+            patch("sys.stdout", io.StringIO()) as out,
+        ):
+            release_run.select_run(False)
+            self.assertEqual(out.getvalue().strip(), "4")
+            with self.assertRaisesRegex(RuntimeError, "Expected a failed run"):
+                release_run.select_run(True)
+            rerun.assert_not_called()
+            self.run.update(status="completed", conclusion="failure")
+            release_run.select_run(True)
+            rerun.assert_called_once_with(
+                ["gh", "run", "rerun", "4", "--failed", "--repo", "iva2k/site-hosting"], check=True
+            )
 
     def test_incomplete_publication(self):
         self.run.update(status="completed", conclusion="success")

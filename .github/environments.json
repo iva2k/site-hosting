@@ -1,5 +1,5 @@
 {
-  "pypi": {"reviewers": ["iva2k"], "branches": ["main"]},
+  "pypi": {"reviewers": [], "branches": ["main"]},
   "release": {"reviewers": ["iva2k"], "branches": ["main"]},
   "testpypi": {"reviewers": [], "branches": ["main"]}
 }

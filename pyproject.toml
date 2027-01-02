@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "iva2k-site-hosting"
-version = "1.5.0"
+version = "1.6.0"
 description = "Deploy and operate static sites behind Traefik and Apache"
 dynamic = ["readme"]
 license = "MIT"
@@ -92,7 +92,9 @@ build = {cmd = "python -m build --no-isolation", help = "Build source archive an
 local-ci = {sequence = ["check", "test", "build", "wheel", "release-test", "test-server"], help = "Run the pull request checks without editing sources"}
 wheel = {cmd = "python tests/wheel.py", help = "Install and exercise the wheel in a clean environment"}
 release-test = {cmd = "bash tests/release.sh", help = "Exercise release guards on a temporary Git remote"}
-release-watch = {cmd = "bash .github/scripts/watch-release.sh", help = "Watch an existing release by run URL or ID"}
+release-watch = {cmd = "bash .github/scripts/watch-release.sh", help = "Watch main's release or specify a run URL or ID"}
+release = {cmd = "python -m devtools.release_run --retry", help = "Rerun failed jobs of the release on main"}
+release-rehearse = {cmd = "gh workflow run ci.yml --ref main -f target=testpypi", help = "Dispatch a TestPyPI rehearsal without moving tags"}
 release-status = {cmd = "python devtools/release_status.py", help = "Check main, tags, GitHub and PyPI (--require X.Y.Z for a minimum release)"}
 github-settings = {cmd = "python devtools/github_settings.py", help = "Compare and apply GitHub settings (--check or --remove-extras)"}
 file-tasks = {cmd = "python devtools/file_tasks.py", help = "File rows from a file or stdin on main (--help for the format)"}

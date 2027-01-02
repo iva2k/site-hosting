@@ -205,15 +205,15 @@ For separate steps, run `python tests/run.py up`, `python tests/run.py test` and
 
 ## Versioning
 
-Bump `version` in pyproject.toml before each release. CI builds the wheel from the source archive,
-tests that wheel and attaches both files and SHA256SUMS to a GitHub release. The fixed tag
-`vX.Y.Z` and the workflow tag `v1` are pushed atomically. A repeated version fails.
+A new `version` in `pyproject.toml` requests a release when it reaches `main`. Use a new, higher
+`X.Y.Z` for every changed build. Site repos call `@v1`. Moving it changes their workflows on the
+next run. Breaking changes get `v2`, and each site switches when its caller is updated.
+
 The server step targets the workstation package version and leaves a newer checkout alone.
 `--server-ref` explicitly selects a branch, release or commit, including a rollback. Review
 the diff before approving. Rolling back v1 alone leaves fixed releases unchanged.
 
-Site repos call `@v1`. Moving that tag changes the workflows for every caller on its next run.
-Breaking changes, such as removing an input, get `v2`. Each site switches when its caller is updated.
+### Before merging
 
 1. Push a branch and open a pull request against `main`. Tick completed tasks in the commits that do the work.
    Bring the branch up to date with `main` and merge after **Lint** and **Test** pass. No approval is required.
@@ -229,53 +229,58 @@ Breaking changes, such as removing an input, get `v2`. Each site switches when i
 
    Pull requests always run CI. Backlog-only pushes to `main` skip CI. A release still runs every check
    and tags the tested commit if `main` advances only through backlog commits during the run.
-2. Before the first release of the composite actions, CI compares both reusable workflows and
-   `.github/actions/` with the commit tested by the dummy site in [#019]. If they differ, pin
-   **both** dummy callers to the candidate's full SHA. Verify the upload from a subdirectory and
-   the automatic HTTPS check at the deployed site commit. Supply that tested site-hosting SHA as
-   `verified_sha` on the release run. Use the same input to request this comparison for later releases.
-3. Rehearse the first package release on TestPyPI. After merging, run
-   `gh workflow run ci.yml --ref main -f target=testpypi`. This runs all checks, skips **Release** and
-   publishes through the `testpypi` environment without moving either tag. Wait for both **Verify published
-   package** jobs to pass. Before creating the first fixed version tag, **Release** checks that both
-   files match the TestPyPI downloads byte for byte.
-   Repeating the upload of the same version must fail. Use a new version for a changed build.
-4. To release, choose **Actions → CI → Run workflow** on **main** with the default target `pypi`.
-   Leave `verified_sha` empty to use the recorded dummy-site rehearsal, or supply a new passing SHA as
-   above. Only **Release** can write repository contents. It moves both tags and creates the GitHub
-   release before **Publish** requests approval for the `pypi` environment. At that point `v1` is
-   already live. Review the release and its `SHA256SUMS` before approving.
+2. For changes to the reusable workflows or composite actions, rehearse with the dummy site.
+   Pin both callers to the candidate's full SHA. Check the upload from a subdirectory and
+   the automatic HTTPS check at the deployed site commit. CI compares the first move from
+   inline workflows with the rehearsal in [#019]. To check another passing SHA, use
+   **Actions → CI → Run workflow** on `main` with target `pypi` and `verified_sha`.
+   Cancel any pending automatic run first.
+3. Check `./poe github-settings --check`. The `release` environment must exist with its required
+   reviewer before enabling the workflow. Restrict all three environments to `main`.
+   Configure each index's trusted publisher for `iva2k/site-hosting`, workflow `ci.yml` and
+   the matching `pypi` or `testpypi` environment. The reviewer belongs on `release` alone.
+   When migrating, keep the old `pypi` reviewer through the merge. Before approving the
+   first release, run `./poe github-settings --remove-extras` on updated `main`, confirm only
+   the removal of that reviewer and repeat the check.
 
-From the checkout, the terminal equivalent for a production release with the recorded rehearsal is
+### Review and approve
 
-```bash
-run=$(gh workflow run ci.yml --ref main -f target=pypi) &&
-./poe release-watch "$run"
-```
+Run `./poe release-watch` to follow the production CI run on `main`. The watcher also accepts
+a run URL or numeric ID. Lint builds the source archive and wheel once. After Lint, Test and
+the Wheel matrix pass, a push with an existing version tag ends without requesting approval.
 
-While approval is pending, the watcher leaves the run URL on the last line. Open it, choose
-**Review deployments**, select **pypi** and, after review, choose **Approve and deploy**.
-The watcher continues through verification and exits successfully only when CI succeeds.
-To resume after an interruption or follow a run started in the browser, pass its URL or numeric ID to
-`./poe release-watch`. If the CLI returned no URL, find the existing run in
-[Actions](https://github.com/iva2k/site-hosting/actions/workflows/ci.yml) before continuing.
+For an untagged version, open the watcher's link. Check **Review release** in the run summary
+for the version, commits since the previous tag, tested commit and SHA-256 checksums. Choose
+**Review deployments**, select **release**, then **Approve and deploy**. This authorizes all
+of the following steps in order.
 
-Configure each index's trusted publisher for `iva2k/site-hosting`, workflow `ci.yml` and the matching
-GitHub environment. Restrict both environments to `main` and require a reviewer for `pypi`. Only
-**Publish** can request an identity token. It verifies and uploads the tested wheel and source archive
-without rebuilding. Windows and Linux jobs then download both files from the selected index, check their
-SHA-256 digests against CI (and the GitHub release on production), install the wheel with pipx and run
-`site-hosting --version`. Dependencies come from PyPI even during a rehearsal.
+1. **Approve and tag release** checks `main` again and creates the fixed `vX.Y.Z` at the tested commit.
+2. **Publish** uploads the tested wheel and source archive to PyPI. Only this job can request an identity token.
+3. **Verify published package** downloads both files on Linux and Windows, compares their hashes
+   with CI, installs the wheel with pipx and checks `site-hosting --version`.
+4. The final job stages and checks both files and `SHA256SUMS` in a GitHub draft, advances
+   `v1` with a lease on the tag object recorded before testing, then publishes the draft.
+   Only the two tag-writing jobs have repository write permission.
 
-If publication fails before either file reaches the index, fix the cause and rerun the failed job on
-the same run. A new release run will reject the existing tag. A published PyPI version cannot be
-replaced. For a broken release, [yank it](https://docs.pypi.org/project-management/yanking/), give the
-reason and publish a corrected version with a new number. Yanking leaves the Git tags in place.
+Production runs are serialized. If a newer merge supersedes a pending release, cancel the old
+run and watch the new one. A stale run stops when `main` advances beyond backlog edits or
+`v1` changes unexpectedly. Review the refs before retrying. Never force a fixed tag or bypass the lease.
 
-Lint records the remote tag object ID before testing. Release checks the branch head and pushes
-the tested commit with a lease on that object ID. A stale run, rejected push or failed remote
-verification fails Release. If permission is missing, correct the workflow permissions before retrying. Review the current refs before retrying. Never replace the lease with an unconditional force push.
-The summary lists the previous commit, tested commit, rehearsal SHA when checked and verified tag target.
+### Rehearse or retry
+
+For an explicitly authorized TestPyPI rehearsal, run `./poe release-rehearse` on the merged version
+and pass the returned run URL to `./poe release-watch`. The rehearsal runs independently of a
+pending production approval, skips both tag jobs and uses the `testpypi` environment. Wait for
+both verification jobs. Dependencies still come from PyPI. TestPyPI refuses a repeated version.
+Before the first ever fixed tag, CI requires byte-for-byte agreement with the rehearsal.
+
+After correcting a failure, run `./poe release` to rerun the failed jobs on the same production
+run, then `./poe release-watch`. A fixed tag at the tested commit, identical PyPI files and
+matching GitHub assets count as done. Missing files are uploaded. Conflicting files stop the run.
+Use a manual `pypi` dispatch on `main` for a fresh run at the same commit if necessary. A new
+run requires approval again. A published PyPI version cannot be replaced. For a broken release,
+[yank it](https://docs.pypi.org/project-management/yanking/), give the reason and publish a
+corrected version with a new number. Yanking leaves the Git tags in place.
 
 ### Check a release
 

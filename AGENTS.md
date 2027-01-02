@@ -49,7 +49,11 @@ Test checks on a branch up to date with `main`. GitHub requires no approving rev
    with a new branch from `main`.
 6. **Afterwards,** `git switch main` and `git pull --ff-only`.
 
-A merge releases nothing: `v1` and the package on PyPI move only with a manual release (README, "Versioning").
+A new package version on `main` requests a release. The operator approves it in the `release` environment
+before CI writes any tag or publishes any package.
+Track releases by version in GitHub, without separate release tasks. A task that needs a release names
+the minimum version and uses a read-only check such as `CHECK: ./poe release-status --require 1.6.0`.
+Run that check before starting dependent work.
 
 ## Rules
 
@@ -66,7 +70,7 @@ A merge releases nothing: `v1` and the package on PyPI move only with a manual r
 - **`examples/AGENTS.md` is shared:** site repos keep everything above its "This server" marker unchanged and write
   their own part below it. Edit the shared part here, and keep it server-agnostic.
 - **Callers pin `@v1`.** Workflow changes reach `main` by pull request ("Branches and pull requests" above). Moving `v1`
-  requires a separate manual CI run on `main` with explicit release approval. Check README "Versioning"
+  requires release approval on `main` and a verified PyPI package. Check README "Versioning"
   for the cross-repo rehearsal and rollback. A breaking change gets `v2`.
 - `scripts/` run as root on servers: keep them small, reviewed, and passing `shellcheck` (CI's Lint job).
 - Use LF line endings.
