@@ -12,13 +12,21 @@ import tempfile
 import venv
 import zipfile
 
+from site_hosting import package_version
+
 root = Path.cwd()
-(wheel,) = (root / "dist").glob("*.whl")
-checksums = root / "dist/SHA256SUMS"
+dist = root / "dist"
+stem = f"iva2k_site_hosting-{package_version()}"
+wheel = dist / f"{stem}-py3-none-any.whl"
+sdist = dist / f"{stem}.tar.gz"
+missing = [path.name for path in (wheel, sdist) if not path.is_file()]
+if missing:
+    sys.exit(f"Missing from dist/: {', '.join(missing)}. Run ./poe build first.")
+checksums = dist / "SHA256SUMS"
 if checksums.exists():
-    for line in checksums.read_text().splitlines():
-        digest, name = line.split()
-        assert hashlib.sha256((checksums.parent / name).read_bytes()).hexdigest() == digest
+    expected = {name: digest for digest, name in (line.split() for line in checksums.read_text().splitlines())}
+    for path in (wheel, sdist):
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == expected.get(path.name), path.name
 
 
 def check_metadata(raw):
@@ -32,7 +40,6 @@ def check_metadata(raw):
     assert not re.search(r"\]\((?!https?://|#)", description)
 
 
-(sdist,) = (root / "dist").glob("*.tar.gz")
 with tarfile.open(sdist) as source, zipfile.ZipFile(wheel) as archive:
     prefix = sdist.name.removesuffix(".tar.gz") + "/"
     check_metadata(source.extractfile(prefix + "PKG-INFO").read())
