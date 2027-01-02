@@ -181,6 +181,8 @@ A newer check cancels a running one. To check again without uploading, use **Act
 Run ./code in Bash or .\code in PowerShell or cmd. It creates .venv, installs the editable package
 and dev group, and opens VS Code with that environment active. Use --no-open for setup alone or
 --setup to reinstall. A change to pyproject.toml triggers the next install automatically.
+On Windows, setup adds a missing `python3.exe` alongside `python.exe` in `.venv\Scripts`.
+With the environment active, both names run the project interpreter.
 Install ShellCheck and actionlint on PATH. Run `./poe` for the available tasks, `./poe check` for static checks,
 `./poe test` for unit tests, and `./poe local-ci` for the full suite (requires Docker Compose and Bash).
 No activation is needed. In cmd use `.\poe`.

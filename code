@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
-for py in python3 python; do
-  if command -v "$py" >/dev/null; then exec "$py" "$(dirname "$0")/dev.py" "$@"; fi
+root=$(dirname "$0")
+interpreters=(python3 python)
+# MSYS2 can hang on the WindowsApps python3 alias before the venv is active.
+case "$OSTYPE" in
+  msys*|cygwin*) interpreters=("$root/.venv/Scripts/python.exe" python python3) ;;
+esac
+for py in "${interpreters[@]}"; do
+  if command -v "$py" >/dev/null; then exec "$py" "$root/dev.py" "$@"; fi
 done
 echo 'Python 3.10 or newer is required.' >&2
 exit 1
