@@ -50,14 +50,21 @@ def prepare(target, dist=Path("dist"), packages=Path("packages")):
 
 
 def index_files(target, version):
-    # A newly uploaded version may briefly return 404 or just the first file.
-    for attempt in range(12):
-        if attempt:
-            time.sleep(5)
+    # The pre-upload 404 can stay cached for about a minute, even with a query string.
+    # Allow five minutes for that entry to expire and for both files to appear.
+    attempts = 31
+    for attempt in range(1, attempts + 1):
         files = lookup(target, version)
+        result = "HTTP 404" if files is None else f"{len(files)} file(s)"
+        print(f"{target} {version}, attempt {attempt}/{attempts}: {result}", flush=True)
         if files and len(files) >= 2:
             return files
-    raise RuntimeError(f"Both distributions did not appear on {target} for {version}")
+        if attempt < attempts:
+            time.sleep(10)
+    raise RuntimeError(
+        f"Still waiting for both distributions on {target} for {version} after five minutes. "
+        "Once both files appear, choose Re-run failed jobs on this GitHub Actions run."
+    )
 
 
 def verify(target, directory, dist=Path("dist")):
