@@ -336,6 +336,38 @@ class Status(unittest.TestCase):
         ):
             return self.status(action="install", **options)
 
+    def test_shared_after_apply_conf(self):
+        shared = apache.SHARED
+        shipped = self.root / "shipped.conf"
+        resource = apache.resource
+
+        def release(name):
+            return shipped if name == "apache/static-site.conf" else resource(name)
+
+        with patch.object(apache, "resource", release):
+            for missing in (True, False):
+                with self.subTest(missing=missing):
+                    record = apache.read_record()
+                    if missing:
+                        del record.hashes[shared.name]
+                        record.save()
+                    # apply-conf --shared writes the file but leaves the record alone.
+                    shipped.write_bytes(b"# installed by apply-conf\n")
+                    shared.write_bytes(shipped.read_bytes())
+                    self.assertEqual(self.status(), 1)
+                    self.assertEqual(apache.read_record(), record)
+                    self.assertEqual(self.install(), 0)
+                    self.assertEqual(apache.read_record().hashes[shared.name], apache.digest(shared.read_text()))
+                    self.assertEqual(self.status(), 0)
+                    for version in (1, 2):
+                        shipped.write_bytes(f"# later release {version}\n".encode())
+                        self.assertEqual(self.install(), 0)
+                        self.assertEqual(shared.read_bytes(), shipped.read_bytes())
+                        self.assertEqual(self.status(), 0)
+                    shared.write_bytes(b"# mine\n")
+                    self.assertEqual(self.install(), apache.KEPT)
+                    self.assertEqual(shared.read_bytes(), b"# mine\n")
+
     def test_shared_upgrade_respects_later_edits(self):
         current = apache.SHARED.read_bytes()
         old = current.split(b"# The edge on another server,")[0]

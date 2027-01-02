@@ -443,7 +443,8 @@ def install(options, record=None):
         if old == text:
             if text is None or (path == PAGE and options.page):
                 proposed.hashes.pop(path.name, None)
-            elif managed or path.name in selected or (is_page and PAGE.name in selected):
+            # apply-conf --shared can install this release's exact file without updating the record.
+            elif path == SHARED or managed or path.name in selected or (is_page and PAGE.name in selected):
                 proposed.hashes[path.name] = digest(text)
             continue
         if (
@@ -503,7 +504,10 @@ def install(options, record=None):
             print(f"{RECORD} is missing or out of date. Run apache install with the same options to write it")
         if custom_vhost:
             check_parking(options.port)
-        record_work = save_record and (not skipped or proposed.parking != previous)
+        shared_hash = record.hashes.get(SHARED.name) if record else None
+        record_work = save_record and (
+            not skipped or proposed.parking != previous or proposed.hashes.get(SHARED.name) != shared_hash
+        )
         if link or changed or record_work:
             result = 1
     else:

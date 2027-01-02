@@ -99,6 +99,16 @@ MODULES=""
     assert shared.read_bytes() == old and (target / "version").read_text() == "1.1.0"
     assert update()[0] == 1 and shared.read_bytes() == current
     assert update()[0] == 0
+    # A separate apply-conf --shared can leave the record behind, even with another local edit.
+    record = apache.read_record()
+    del record.hashes[shared.name]
+    record.save()
+    status = apache.STATUS.read_bytes()
+    apache.STATUS.write_bytes(status + b"# local edit\n")
+    assert update()[0] == 1
+    assert apache.read_record().hashes[shared.name] == apache.digest(current.decode())
+    assert update()[0] == 0 and apache.STATUS.read_bytes() == status + b"# local edit\n"
+    apache.STATUS.write_bytes(status)
     shared.write_bytes(current + b"# operator edit\n")
     prompts, log = update()
     assert prompts == 0 and "-# operator edit" in log and shared.read_bytes().endswith(b"# operator edit\n"), log
