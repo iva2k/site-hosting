@@ -103,7 +103,7 @@ def plan_rulesets(changes, extras):
     extras.extend(f"ruleset {name}" for name in remote)
 
 
-def plan_environments(changes, extras):
+def plan_environments(changes, extras, remove_extras):
     remote = {env["name"]: env for env in items("environments", "environments")}
     for name, desired in json.loads((CONFIG / "environments.json").read_text("utf8")).items():
         path = f"environments/{quote(name, safe='')}"
@@ -113,22 +113,34 @@ def plan_environments(changes, extras):
         approval = rules.get("required_reviewers", {})
         reviewers = approval.get("reviewers", [])
         users = {r["reviewer"]["login"] for r in reviewers if r["type"] == "User"}
-        missing = set(desired["reviewers"]) - users
-        extras.extend(f"{name} reviewer {user}" for user in users - set(desired["reviewers"]))
-        extras.extend(f"{name} team {r['reviewer']['slug']}" for r in reviewers if r["type"] == "Team")
+        wanted = set(desired["reviewers"])
+        missing = wanted - users
+        keep = []
+        for r in reviewers:
+            reviewer = r["reviewer"]
+            if r["type"] == "Team" or reviewer["login"] not in wanted:
+                label = "team " + reviewer["slug"] if r["type"] == "Team" else "reviewer " + reviewer["login"]
+                if remove_extras:
+                    print(f"Remove {name} {label}")
+                    continue
+                extras.append(f"{name} {label}")
+            keep.append({"type": r["type"], "id": reviewer["id"]})
         custom = env.get("deployment_branch_policy") == CUSTOM
         branches = set()
+        removals = []
         if custom:
             for policy in items(policies, "branch_policies"):
-                if policy["type"] == "branch":
+                if policy["type"] == "branch" and policy["name"] in desired["branches"]:
                     branches.add(policy["name"])
+                elif remove_extras and policy["type"] in ("branch", "tag"):
+                    print(f"Remove {name} {policy['type']} {policy['name']}")
+                    removals.append((f"{REPO}/{policies}/{policy['id']}", "DELETE", None))
                 else:
                     extras.append(f"{name} {policy['type']} {policy['name']}")
-        extras.extend(f"{name} branch {branch}" for branch in branches - set(desired["branches"]))
-        if not custom or missing:
-            print(f"Set {name} to selected branches, add reviewers {sorted(missing)}")
-            # PUT replaces the reviewer list. Keep other reviewers and existing safeguards.
-            keep = [{"type": r["type"], "id": r["reviewer"]["id"]} for r in reviewers]
+        if not custom or missing or len(keep) != len(reviewers):
+            if not custom or missing:
+                print(f"Set {name} to selected branches, add reviewers {sorted(missing)}")
+            # PUT replaces the reviewer list. Preserve the other protection settings.
             add = [{"type": "User", "id": api(f"users/{quote(u, safe='')}")["id"]} for u in sorted(missing)]
             payload = {
                 "reviewers": keep + add,
@@ -140,15 +152,16 @@ def plan_environments(changes, extras):
         for branch in sorted(set(desired["branches"]) - branches):
             print(f"Allow {name} deployments from branch {branch}")
             changes.append((f"{REPO}/{policies}", "POST", {"type": "branch", "name": branch}))
+        changes.extend(removals)
     extras.extend(f"environment {name}" for name in remote)
 
 
-def reconcile(check):
+def reconcile(check, remove_extras=False):
     if not api(REPO)["permissions"]["admin"]:
         raise ValueError(f"Sign in to gh as an admin of {REPO}.")
     changes, extras = [], []
     plan_rulesets(changes, extras)
-    plan_environments(changes, extras)
+    plan_environments(changes, extras, remove_extras)
     for extra in extras:
         print(f"Extra on GitHub (kept): {extra}")
     if not changes and not extras:
@@ -166,11 +179,21 @@ def reconcile(check):
     return reconcile(check=True)
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Only compare, exit nonzero for differences")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Only compare, exit nonzero for differences")
+    mode.add_argument(
+        "--remove-extras",
+        action="store_true",
+        help="Remove unlisted reviewers and deployment policies in configured environments",
+    )
+    return reconcile(**vars(parser.parse_args(argv)))
+
+
+if __name__ == "__main__":
     try:
-        sys.exit(reconcile(parser.parse_args().check))
+        sys.exit(main())
     except subprocess.CalledProcessError as error:
         sys.exit(error.stderr or str(error))
     except (EOFError, KeyError, OSError, ValueError) as error:

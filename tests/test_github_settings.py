@@ -111,6 +111,66 @@ class Settings(unittest.TestCase):
         for extra in ("other", "staging", "tag main", "reviewer extra"):
             self.assertIn(extra, self.output.getvalue())
 
+    def test_remove_last_reviewer_and_verify(self):
+        (settings.CONFIG / "environments.json").write_text(
+            json.dumps({"pypi": {"reviewers": [], "branches": ["main"]}})
+        )
+        rules = self.env["protection_rules"]
+        rules.append({"type": "wait_timer", "wait_timer": 15})
+
+        def approve(prompt):
+            self.assertIn("Remove pypi reviewer admin", self.output.getvalue())
+            rules.pop(0)
+            return "yes"
+
+        with patch("builtins.input", side_effect=approve) as ask:
+            self.assertEqual(settings.main(["--remove-extras"]), 0)
+            ask.assert_called_once()
+        self.assertIn("matches", self.output.getvalue())
+        self.assertEqual(len(self.writes), 1)
+        method, path, payload = self.writes[0]
+        self.assertEqual((method, path), ("PUT", f"{REPO}/environments/pypi"))
+        self.assertEqual(payload["reviewers"], [])
+        self.assertEqual(payload["wait_timer"], 15)
+        self.assertEqual(payload["deployment_branch_policy"], settings.CUSTOM)
+
+    def test_preview_team_and_policies_but_keep_unlisted_objects(self):
+        self.remote[f"{REPO}/environments"].append({"environments": [{"name": "outside"}]})
+        self.remote[f"{REPO}/rulesets?includes_parents=false"][0].append({"name": "other", "id": 11})
+        self.env["protection_rules"][0]["reviewers"].append({"type": "Team", "reviewer": {"slug": "ops", "id": 8}})
+        self.remote[POLICY].append(
+            {
+                "branch_policies": [
+                    {"id": 3, "type": "tag", "name": "main"},
+                    {"id": 4, "type": "branch", "name": "dev"},
+                ]
+            }
+        )
+        with patch("builtins.input", return_value="n") as ask:
+            self.assertEqual(settings.main([]), 1)
+            ask.assert_not_called()
+            self.assertEqual(settings.main(["--remove-extras"]), 1)
+            ask.assert_called_once()
+        self.assertEqual(self.writes, [])
+        for label in (
+            "Remove pypi team ops",
+            "Remove pypi tag main",
+            "Remove pypi branch dev",
+            "(kept): environment outside",
+            "(kept): ruleset other",
+        ):
+            self.assertIn(label, self.output.getvalue())
+        with patch("builtins.input", return_value="y"):
+            self.assertEqual(settings.main(["--remove-extras"]), 1)
+        self.assertEqual(self.writes[0][2]["reviewers"], [{"type": "User", "id": 7}])
+        self.assertEqual(self.writes[1:], [("DELETE", f"{POLICY}/3", None), ("DELETE", f"{POLICY}/4", None)])
+
+    def test_check_rejects_remove_extras(self):
+        with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as error:
+            settings.main(["--remove-extras", "--check"])
+        self.assertEqual(error.exception.code, 2)
+        self.assertEqual(self.writes, [])
+
     def test_requires_admin(self):
         self.remote[REPO]["permissions"]["admin"] = False
         with self.assertRaisesRegex(ValueError, "admin"):

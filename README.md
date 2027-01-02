@@ -190,7 +190,9 @@ No activation is needed. In cmd use `.\poe`.
 With an admin login in `gh`, run `./poe github-settings --check` to compare the repository's
 [rulesets](.github/rulesets) and [deployment environments](.github/environments.json) with GitHub.
 Omit `--check` to review and confirm changes. A ruleset file manages the entire named ruleset.
-Unlisted rulesets, environments, reviewers and deployment branches are reported and kept.
+Unlisted rulesets and environments are always reported and kept. By default the same applies to
+extra reviewers, teams, deployment branches and tags. Use `./poe github-settings --remove-extras`
+to preview and confirm removal of those entries in listed environments only.
 The command exits nonzero while differences remain, including extras.
 
 ## Testing
