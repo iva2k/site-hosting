@@ -277,6 +277,20 @@ the tested commit with a lease on that object ID. A stale run, rejected push or 
 verification fails Release. If permission is missing, correct the workflow permissions before retrying. Review the current refs before retrying. Never replace the lease with an unconditional force push.
 The summary lists the previous commit, tested commit, rehearsal SHA when checked and verified tag target.
 
+### Check a release
+
+Run `./poe release-status` with a signed-in `gh` to see the version on `origin/main` and the next step.
+`./poe release-status --require 1.5.0` exits successfully only when `v1` points to a complete release
+of 1.5.0 or newer. A newer version awaiting approval does not block a client of that release.
+
+Without a checkout, ask GitHub with
+`gh api --paginate repos/iva2k/site-hosting/tags --jq '.[] | [.name,.commit.sha]'`.
+Find the fixed `vX.Y.Z` at the same commit as `v1` and compare versions numerically. For that tag, run
+`gh api repos/iva2k/site-hosting/releases/tags/vX.Y.Z`. Require a published, non-prerelease release
+with the wheel, source archive and `SHA256SUMS`. Compare the wheel and archive names and SHA-256
+digests in `assets` with the non-yanked files in `urls` from
+`curl -fsS https://pypi.org/pypi/iva2k-site-hosting/X.Y.Z/json` (replace `X.Y.Z` in both commands).
+
 ### Roll back v1
 
 Use the previous and verified commit IDs from the release summary. From a trusted checkout of this repo,

@@ -93,5 +93,6 @@ local-ci = {sequence = ["check", "test", "build", "wheel", "release-test", "test
 wheel = {cmd = "python tests/wheel.py", help = "Install and exercise the wheel in a clean environment"}
 release-test = {cmd = "bash tests/release.sh", help = "Exercise release guards on a temporary Git remote"}
 release-watch = {cmd = "bash .github/scripts/watch-release.sh", help = "Watch an existing release by run URL or ID"}
+release-status = {cmd = "python devtools/release_status.py", help = "Check main, tags, GitHub and PyPI (--require X.Y.Z for a minimum release)"}
 github-settings = {cmd = "python devtools/github_settings.py", help = "Compare and apply GitHub settings (--check or --remove-extras)"}
 file-tasks = {cmd = "python devtools/file_tasks.py", help = "File rows from a file or stdin on main (--help for the format)"}
