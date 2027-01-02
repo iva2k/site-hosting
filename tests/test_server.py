@@ -2,10 +2,10 @@ import io
 import shutil
 import subprocess
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
-from site_hosting import server
+from site_hosting import cli, edge_deploy, server
 from site_hosting.session import Session
 from site_hosting.ssh import SshTools
 
@@ -34,6 +34,57 @@ sudo() {
   "$@"
 }
 """
+
+
+class ServerExit(unittest.TestCase):
+    def invoke(self, args, answer, pending=True, status=0):
+        # A retry can find the checkout current with work still pending in Apache.
+        report = "set: uid=0\nok: /opt/site-hosting at abc, the same as origin\n"
+        if pending:
+            report += "plan: update the shared Apache settings\n"
+        login = Session("server", SshTools("ssh", None), [], [], None)
+        with (
+            patch("sys.argv", ["site-hosting", *args]),
+            patch("sys.stdin", io.StringIO(answer)),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+            patch.object(cli, "session", return_value=nullcontext(login)),
+            patch.object(edge_deploy, "session", return_value=nullcontext(login)),
+            patch.object(server, "run_captured_ssh", return_value=(0, report)),
+            patch.object(server, "run_streaming_ssh", return_value=status) as apply,
+        ):
+            return cli.main(), apply.call_count
+
+    def test_server_plan(self):
+        for command in (
+            ["server", "install", "--config", "sites.EXAMPLE.yaml"],
+            ["edge", "deploy", "host", "--config", "tests/edge.yaml", "--server-only"],
+        ):
+            with self.subTest(command=command):
+                opted_in = [*command, "--exit-on-decline"]
+                for answer in ("no\n", "", "\n"):
+                    self.assertEqual(self.invoke(command, answer), (0, 0))
+                    self.assertEqual(self.invoke(opted_in, answer), (3, 0))
+                self.assertEqual(self.invoke(opted_in, "", pending=False), (0, 0))
+                self.assertEqual(self.invoke(opted_in, "yes\n"), (0, 1))
+                self.assertEqual(self.invoke(opted_in, "yes\n", status=3), (1, 1))
+
+    def test_edge_continues_after_decline(self):
+        args = ["edge", "deploy", "host", "--config", "tests/edge.yaml", "--no-record"]
+        with patch.object(edge_deploy, "_deploy", return_value=0) as deploy:
+            self.assertEqual(self.invoke(args, "no\n"), (0, 0))
+            deploy.assert_called_once()
+            with self.assertRaises(SystemExit) as error:
+                self.invoke([*args, "--exit-on-decline"], "")
+            self.assertEqual(error.exception.code, 2)
+
+    def test_batch_decline(self):
+        args = ["edge", "deploy", "--server-only", "--exit-on-decline"]
+        records = [{"target": name, "config": "tests/edge.yaml"} for name in ("first", "second")]
+        with patch.object(edge_deploy, "load_servers", return_value=records):
+            self.assertEqual(self.invoke(args, "no\n"), (3, 0))
+            self.assertEqual(self.invoke(args, "y\nn\ny\n"), (3, 1))
+            self.assertEqual(self.invoke(args, "y\nn\ny\n", status=1), (1, 1))
 
 
 @unittest.skipUnless(shutil.which("bash"), "server scripts require bash")

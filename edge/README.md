@@ -93,6 +93,7 @@ Useful flags:
 | `--reuse`                | Skip interview; keep remote `.env` and `routes.yml`. Pushes compose + README. |
 | `--no-server`            | Skip the server step; deploy the edge alone.                                  |
 | `--server-only`          | Set up key login and run the server step, then stop.                          |
+| `--exit-on-decline`      | With `--server-only`, exit 3 when you decline the plan, including on EOF.      |
 | `--list`                 | List the servers in `servers.json`, which a bare `deploy.py` deploys.         |
 | `--forget`               | Remove the target from `servers.json`.                                        |
 | `--no-up`                | Push files only; don't run `docker compose up -d`.                            |

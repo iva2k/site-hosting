@@ -13,6 +13,12 @@ only for its parts: a server without `web` gets no Apache, and one without `edge
 edge. Run it from your workstation. `site-hosting needs --config FILE` lists the ports to open on each server and the
 DNS records to create, as JSON. It changes nothing and connects to nothing.
 
+For scripts, add `--exit-on-decline` to `site-hosting server install` or `site-hosting edge deploy --server-only`.
+Exit 0 means the plan was empty or the changes succeeded. Exit 3 means you declined (including Enter or EOF at
+confirmation). For a batch, a failed or skipped server takes precedence over a refusal and returns 1.
+By default declining a server plan returns 0 and a normal edge deploy continues. Check the exit code even if
+the checkout already shows the requested version. An earlier run may have stopped before configuring Apache.
+
 ### 1. Apache modules and port
 
 After installing the checkout and enabling headers, review `site-hosting apache status`.

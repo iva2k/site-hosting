@@ -95,7 +95,7 @@ from .edge_render import (
     render_compose,
 )
 from .edge_upload import build_unified_deploy_script
-from .server import SITE_HOSTING_DIR, Step, server_step
+from .server import DECLINED, SITE_HOSTING_DIR, Step, server_step
 from .session import session
 from .sites import Inventory, load
 from .ssh import SshTools, find_tools, repair_console_output, run_streaming_ssh, ssh_args, ssh_command_hint
@@ -209,7 +209,7 @@ def deploy_all(args: argparse.Namespace) -> int:
         which = "the one with a config" if n == 1 else f"the {n} with a config"
     if not ask_yes(f"\nDeploy to {which}?", default=False):
         print("Nothing deployed.")
-        return 1
+        return DECLINED if args.exit_on_decline else 1
 
     results: list[tuple[str, str]] = []
     for i, rec in enumerate(servers, 1):
@@ -235,6 +235,9 @@ def deploy_all(args: argparse.Namespace) -> int:
         one.env_file = Path(rec["env_file"]) if rec.get("env_file") else None
         one.reuse = args.reuse or bool(rec.get("reuse"))
         one.no_server = args.no_server or bool(rec.get("no_server"))
+        if args.exit_on_decline and one.no_server:
+            results.append((target, "skipped: recorded with --no-server"))
+            continue
         one.logs = False
         try:
             rc = deploy_one(one)
@@ -246,12 +249,17 @@ def deploy_all(args: argparse.Namespace) -> int:
             # Key login may have been set up just now, with a new key.
             rec.update(identity=absolute(one.identity), last_deploy=datetime.now().isoformat(timespec="seconds"))
             save_servers(servers)
-        results.append((target, "ok" if rc == 0 else f"FAILED (exit {rc})"))
+        if args.exit_on_decline and rc == DECLINED:
+            results.append((target, "declined"))
+        else:
+            results.append((target, "ok" if rc == 0 else f"FAILED (exit {rc})"))
 
     print(f"\n{'=' * 72}\n{len(servers)} server(s):")
     for target, outcome in results:
         print(f"  {target}: {outcome}")
-    return 0 if all(outcome == "ok" for _, outcome in results) else 1
+    if any(outcome not in ("ok", "declined") for _, outcome in results):
+        return 1
+    return DECLINED if any(outcome == "declined" for _, outcome in results) else 0
 
 
 def main(diff_only: bool = False, web_step: Callable[..., Step] | None = None) -> int:
@@ -295,6 +303,9 @@ def main(diff_only: bool = False, web_step: Callable[..., Step] | None = None) -
         "--server-only",
         action="store_true",
         help="set up key login and run the server step, then stop: no edge deploy",
+    )
+    parser.add_argument(
+        "--exit-on-decline", action="store_true", help="with --server-only, exit 3 if the server plan is declined"
     )
     parser.add_argument("--no-up", action="store_true", help="skip 'docker compose up -d' on the remote")
     parser.add_argument(
@@ -362,6 +373,8 @@ def main(diff_only: bool = False, web_step: Callable[..., Step] | None = None) -
     parser.add_argument("--servers", type=Path, help="read caller-supplied server records from JSON or -")
     parser.add_argument("--no-record", action="store_true", help="do not write servers.json")
     args = parser.parse_args()
+    if args.exit_on_decline and not args.server_only:
+        parser.error("--exit-on-decline requires --server-only")
     args.records = None
     if args.servers:
         if args.forget or args.sites is not None:
@@ -553,6 +566,7 @@ def deploy_one(args: argparse.Namespace) -> int:
                 [args.web_step(apache_listen(config), "127.0.0.1" if inventory else None)] if web else [],
                 directory=inventory.server["directory"] if inventory else SITE_HOSTING_DIR,
                 server_ref=args.server_ref,
+                exit_on_decline=args.exit_on_decline,
                 otherwise=", or pass --no-server to deploy the edge alone",
             )
             if rc != 0:

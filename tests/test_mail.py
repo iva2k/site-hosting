@@ -154,7 +154,10 @@ class Inventory(unittest.TestCase):
             patch.object(cli, "server_step", return_value=0) as step,
             patch.object(cli, "load", return_value=parse(INVENTORY)),
         ):
-            cli.install(argparse.Namespace(name="post", config="x", server_ref=None, port=None, identity=None))
+            options = argparse.Namespace(
+                name="post", config="x", server_ref=None, port=None, identity=None, exit_on_decline=False
+            )
+            cli.install(options)
         self.assertEqual([s.name for s in step.call_args.args[1]], ["mail"])
 
 
