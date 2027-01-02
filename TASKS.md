@@ -382,4 +382,6 @@ Asked 2027-01-01 by the user. Today a release is a `[HUMAN]` task with a long co
 
 * [ ] 147 | P3 | [BUG] Show which check failed in the separate web server test. #### In CI run 53224420355, attempt 1, `tests/pair.sh web-check` passed the Apache tests and failed at line 70. The check wrote JSON to `/tmp/check`, then the shell exited and teardown discarded the details. The same commit passed on retry. Print the failing checks before cleanup and preserve the failure status. / Check: force a failed check in the throwaway stack and verify the log identifies it, the job fails and the stack still comes down. |
 
-* [ ] 148 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 148 | P2 | [FEATURE] Let callers distinguish a declined server step from a completed one. #### In server_step, a no or EOF returns zero just like an empty plan or a successful install. A retry after checkout succeeded but a web step failed can already show the target version and still have pending work. / Offer a documented, opt-in distinct exit code for declining in edge deploy --server-only and server install. Preserve the default behavior for existing callers and normal edge deploys. / Test a same-version plan with a pending change, no and EOF, an empty plan, a successful apply and an apply failure through the CLI. |
+
+* [ ] 149 | P5 | _next_id: duplicate this line for a new task and bump this id |
