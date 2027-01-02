@@ -378,4 +378,6 @@ Asked 2027-01-01 by the user. Today a release is a `[HUMAN]` task with a long co
 
 ### [Bugs]
 
-* [ ] 146 | P5 | _next_id: duplicate this line for a new task and bump this id |
+* [ ] 146 | P2 | [BUG] Make the Windows development environment provide `python3`. #### The Bash starter can hang in MSYS2 after the WindowsApps `python3` alias runs Python. Have the `code` starters add `python3.exe` beside the Windows environment's `python.exe` on new and existing installs, including when setup is already current. Keep existing launchers. Let Bash start setup without relying on that alias when a working `python` is available. / Check: verify the interpreter and environment under both names, repeat setup, and check `--no-open` in MSYS2, Git Bash, cmd and PowerShell. |
+
+* [ ] 147 | P5 | _next_id: duplicate this line for a new task and bump this id |
