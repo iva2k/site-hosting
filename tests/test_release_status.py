@@ -15,6 +15,7 @@ class ReleaseStatus(unittest.TestCase):
         self.run = dict(
             id=4, event="push", status="waiting", head_sha=self.head, html_url="run-link", display_title="CI"
         )
+        self.runs = [self.run]
         names = ["iva2k_site_hosting-1.10.0-py3-none-any.whl", "iva2k_site_hosting-1.10.0.tar.gz"]
         self.files = [dict(filename=n, digests={"sha256": "abc"}, yanked=False) for n in names]
         self.public = dict(
@@ -34,11 +35,16 @@ class ReleaseStatus(unittest.TestCase):
             return self.public
         if path.startswith("actions/workflows/"):
             rehearsal = dict(self.run, event="workflow_dispatch", display_title="TestPyPI", html_url="rehearsal")
-            return {"workflow_runs": [rehearsal, self.run]}
+            return {"workflow_runs": [rehearsal, *self.runs]}
         if path == "commits/backlog":
             return {"parents": [{"sha": "tested"}], "files": [{"filename": "TASKS.md"}]}
         if path == "actions/runs/4/jobs?per_page=100":
-            return {"jobs": [dict(name="Publish", conclusion="failure")]}
+            return {
+                "jobs": [
+                    dict(name="Publish", id=41, conclusion="failure"),
+                    dict(name="Publish GitHub release and v1", id=42, conclusion="skipped"),
+                ]
+            }
         self.fail(path)
 
     def check(self, required, code, *messages):
@@ -72,6 +78,7 @@ class ReleaseStatus(unittest.TestCase):
 
     def test_find_and_retry_only_failed_production_jobs(self):
         self.head = "backlog"
+        self.version = "1.11.0"
         with (
             patch.object(release, "github", self.github),
             patch.object(release.subprocess, "run") as rerun,
@@ -79,7 +86,7 @@ class ReleaseStatus(unittest.TestCase):
         ):
             release_run.select_run(False)
             self.assertEqual(out.getvalue().strip(), "4")
-            with self.assertRaisesRegex(RuntimeError, "Expected a failed run"):
+            with self.assertRaisesRegex(RuntimeError, "Expected a failed or cancelled run"):
                 release_run.select_run(True)
             rerun.assert_not_called()
             self.run.update(status="completed", conclusion="failure")
@@ -87,6 +94,43 @@ class ReleaseStatus(unittest.TestCase):
             rerun.assert_called_once_with(
                 ["gh", "run", "rerun", "4", "--failed", "--repo", "iva2k/site-hosting"], check=True
             )
+            rerun.reset_mock()
+            self.run.update(conclusion="cancelled")
+            release_run.select_run(True)
+            rerun.assert_called_once_with(["gh", "run", "rerun", "4", "--repo", "iva2k/site-hosting"], check=True)
+
+    def test_tagged_release_survives_newer_green_run(self):
+        self.head = "new"
+        self.tags["v1"] = "previous"
+        self.run.update(status="completed", conclusion="failure")
+        self.runs.insert(0, dict(self.run, id=5, head_sha="new", html_url="green", conclusion="success"))
+        self.check(None, 0, "failed (Publish)", "run-link")
+        with (
+            patch.object(release, "github", side_effect=self.github) as github,
+            patch.object(release.subprocess, "run") as rerun,
+            patch("sys.stdout", io.StringIO()) as out,
+        ):
+            release_run.select_run(False)
+            self.assertEqual(out.getvalue().strip(), "4")
+            self.assertIn("head_sha=tested", github.call_args.args[0])
+            release_run.select_run(True)
+            rerun.assert_called_once_with(
+                ["gh", "run", "rerun", "4", "--failed", "--repo", "iva2k/site-hosting"], check=True
+            )
+            self.run.update(conclusion="cancelled")
+            published = self.public
+            self.public = None
+            for live, job in (("previous", "41"), ("tested", "42")):
+                self.tags["v1"] = live
+                rerun.reset_mock()
+                release_run.select_run(True)
+                rerun.assert_called_once_with(
+                    ["gh", "run", "rerun", "--job", job, "--repo", "iva2k/site-hosting"], check=True
+                )
+            # After completion, follow main again.
+            self.public = published
+            with patch.object(release, "pypi", return_value=self.files):
+                self.assertEqual(release.current_run(release.release_state())["id"], 5)
 
     def test_incomplete_publication(self):
         self.run.update(status="completed", conclusion="success")

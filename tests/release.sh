@@ -167,6 +167,7 @@ writer add -- code.py
 writer commit -qm Code
 writer push -q origin main
 expect_failure 'main moved'
+expect_failure 'main moved' tag
 writer revert --no-edit HEAD >/dev/null
 writer push -q origin main
 expect_failure 'main moved'
@@ -180,11 +181,27 @@ writer commit -qm Backlog
 writer push -q origin HEAD:main
 bash "$release" plan
 bash "$release" tag
+grep -Fq "New main with backlog changes only: $(writer rev-parse HEAD)" "$GITHUB_STEP_SUMMARY"
+# After approval, keep publishing the tested version across a later code merge.
+remote update-ref refs/heads/main "$candidate"
+expect_failure 'no longer on main' publish
+expect_failure 'no longer on main' finish
+remote update-ref refs/heads/main "$(writer rev-parse HEAD)"
+writer switch -qc patch
+echo fix > ../writer/code.py
+writer add -- code.py
+writer commit -qm Fix
+writer switch -q backlog
+writer merge -q --no-ff -m 'Merge fix' patch
+writer push -q origin HEAD:main
 bash "$release" publish
 bash "$release" finish
 [[ $(remote rev-parse refs/tags/v1) == "$GITHUB_SHA" ]]
 [[ $(remote rev-parse refs/tags/v1.0.1) == "$GITHUB_SHA" ]]
-grep -Fq "New main with backlog changes only: $(writer rev-parse HEAD)" "$GITHUB_STEP_SUMMARY"
+# A newer release wins even though the older commit is still on main.
+newer=$(writer rev-parse HEAD)
+remote update-ref refs/tags/v1 "$newer"
+expect_failure 'v1 moved' finish "$newer"
 # The watcher keeps the approval link visible until the exact dispatched run resumes.
 watcher=${release%/*}/watch-release.sh
 export url=https://github.com/iva2k/site-hosting/actions/runs/12345

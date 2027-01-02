@@ -93,7 +93,7 @@ local-ci = {sequence = ["check", "test", "build", "wheel", "release-test", "test
 wheel = {cmd = "python tests/wheel.py", help = "Install and exercise the wheel in a clean environment"}
 release-test = {cmd = "bash tests/release.sh", help = "Exercise release guards on a temporary Git remote"}
 release-watch = {cmd = "bash .github/scripts/watch-release.sh", help = "Watch main's release or specify a run URL or ID"}
-release = {cmd = "python -m devtools.release_run --retry", help = "Rerun failed jobs of the release on main"}
+release = {cmd = "python -m devtools.release_run --retry", help = "Retry a failed or cancelled production release"}
 release-rehearse = {cmd = "gh workflow run ci.yml --ref main -f target=testpypi", help = "Dispatch a TestPyPI rehearsal without moving tags"}
 release-status = {cmd = "python devtools/release_status.py", help = "Check main, tags, GitHub and PyPI (--require X.Y.Z for a minimum release)"}
 github-settings = {cmd = "python devtools/github_settings.py", help = "Compare and apply GitHub settings (--check or --remove-extras)"}

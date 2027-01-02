@@ -37,9 +37,15 @@ check_refs() {
   if ! grep -Fxq "$GITHUB_SHA"$'\trefs/heads/main' <<< "$refs"; then
     git fetch --no-tags origin refs/heads/main || fail "Cannot fetch the new main."
     main=$(git rev-parse --verify FETCH_HEAD)
-    bash "$(dirname "$0")/backlog-only.sh" "$GITHUB_SHA" "$main" ||
-      fail "main moved during the run. Test the new head."
-    echo "- New main with backlog changes only: $main" >> "$GITHUB_STEP_SUMMARY"
+    if [[ $phase == publish || $phase == finish ]]; then
+      # The approved fixed tag identifies the build even after a later merge.
+      git merge-base --is-ancestor "$GITHUB_SHA" "$main" ||
+        fail "The tagged commit is no longer on main."
+    else
+      bash "$(dirname "$0")/backlog-only.sh" "$GITHUB_SHA" "$main" ||
+        fail "main moved during the run. Test the new head."
+      echo "- New main with backlog changes only: $main" >> "$GITHUB_STEP_SUMMARY"
+    fi
   fi
 }
 

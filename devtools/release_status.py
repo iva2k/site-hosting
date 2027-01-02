@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from dataclasses import dataclass
 import json
 import re
 import subprocess
@@ -56,8 +57,29 @@ def publication(version):
     return None
 
 
-def current_run(head):
-    runs = github("actions/workflows/ci.yml/runs?branch=main&per_page=100")["workflow_runs"]
+@dataclass
+class Release:
+    head: str
+    version: str
+    tags: dict[str, str]
+    problem: str | None
+
+    @property
+    def fixed(self):
+        return self.tags.get(f"v{self.version}")
+
+    @property
+    def unfinished_tag(self):
+        return self.fixed if self.problem else None
+
+
+def current_run(state):
+    head = state.unfinished_tag or state.head
+    path = "actions/workflows/ci.yml/runs?branch=main&per_page=100"
+    if state.unfinished_tag:
+        # The newest green push can have skipped publication. Only retry the approved build.
+        path += f"&head_sha={head}"
+    runs = github(path)["workflow_runs"]
     # Backlog pushes skip CI. Follow only those commits to find the tested revision.
     while True:
         for run in runs:
@@ -65,28 +87,32 @@ def current_run(head):
                 continue
             if run["event"] == "push" or "testpypi" not in run["display_title"].lower():
                 return run
+        if state.unfinished_tag:
+            return None
         commit = github(f"commits/{head}")
         if len(commit["parents"]) != 1 or any(f["filename"] not in BACKLOG for f in commit["files"]):
             return None
         head = commit["parents"][0]["sha"]
 
 
-def progress(head, problem):
-    run = current_run(head)
+def progress(state):
+    run = current_run(state)
     if run:
         url = run["html_url"]
         if run["status"] == "waiting":
             return f"waiting for approval - review deployments at {url}"
         if run["status"] != "completed":
             return f"CI {run['status']} - watch {url}"
+        if run["conclusion"] == "cancelled":
+            return f"cancelled - review {url} and retry with ./poe release"
         if run["conclusion"] != "success":
             jobs = github(f"actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
             failed = [j["name"] for j in jobs if j["conclusion"] in ("failure", "timed_out", "action_required")]
             return f"failed ({', '.join(failed) or run['conclusion']}) - review and rerun failed jobs at {url}"
-    return f"incomplete ({problem}) - inspect CI on main"
+    return f"incomplete ({state.problem}) - inspect CI at {state.unfinished_tag or state.head}"
 
 
-def status(required=None):
+def release_state():
     head = github("commits/main")["sha"]
     project = github(f"contents/pyproject.toml?ref={head}")
     match = re.search(rf'^version = "({VERSION})"$', base64.b64decode(project["content"]).decode(), re.M)
@@ -96,18 +122,24 @@ def status(required=None):
     tags = {t["name"]: t["commit"]["sha"] for page in github("tags?per_page=100", pages=True) for t in page}
     fixed = tags.get(f"v{version}")
     live = tags.get("v1")
-    released = None
     problem = "version tag missing"
     if fixed:
         problem = "v1 differs from the version tag" if live != fixed else publication(version)
-    if not problem:
+    return Release(head, version, tags, problem)
+
+
+def status(required=None):
+    state = release_state()
+    version = state.version
+    released = None
+    if not state.problem:
         released = version
-        message = "released" if fixed == head else "nothing to release (already released)"
+        message = "released" if state.fixed == state.head else "nothing to release (already released)"
     else:
-        message = progress(head, problem)
+        message = progress(state)
         # A pending upgrade need not block a client of the previous complete release.
-        for tag, sha in tags.items():
-            if sha == live and tag != f"v{version}" and re.fullmatch("v" + VERSION, tag):
+        for tag, sha in state.tags.items():
+            if sha == state.tags.get("v1") and tag != f"v{version}" and re.fullmatch("v" + VERSION, tag):
                 if not publication(tag[1:]):
                     released = tag[1:]
                     break

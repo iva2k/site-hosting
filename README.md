@@ -263,8 +263,9 @@ of the following steps in order.
    Only the two tag-writing jobs have repository write permission.
 
 Production runs are serialized. If a newer merge supersedes a pending release, cancel the old
-run and watch the new one. A stale run stops when `main` advances beyond backlog edits or
-`v1` changes unexpectedly. Review the refs before retrying. Never force a fixed tag or bypass the lease.
+run and watch the new one. Before tagging, only backlog edits may advance `main`. After tagging,
+the tested commit must remain in the history of `main`. An unexpected change to `v1` stops the run
+in either case. Review the refs before retrying. Never force a fixed tag or bypass the lease.
 
 ### Rehearse or retry
 
@@ -274,8 +275,10 @@ pending production approval, skips both tag jobs and uses the `testpypi` environ
 both verification jobs. Dependencies still come from PyPI. TestPyPI refuses a repeated version.
 Before the first ever fixed tag, CI requires byte-for-byte agreement with the rehearsal.
 
-After correcting a failure, run `./poe release` to rerun the failed jobs on the same production
-run, then `./poe release-watch`. A fixed tag at the tested commit, identical PyPI files and
+After correcting a failure, run `./poe release` to rerun the failed jobs, then `./poe release-watch`.
+For a cancelled run, the retry starts over before tagging or resumes publication after tagging.
+While the current version has a tag but its release is incomplete, status, watch and retry use
+the tagged commit's run even after a newer merge. A fixed tag at the tested commit, identical PyPI files and
 matching GitHub assets count as done. Missing files are uploaded. Conflicting files stop the run.
 Use a manual `pypi` dispatch on `main` for a fresh run at the same commit if necessary. A new
 run requires approval again. A published PyPI version cannot be replaced. For a broken release,

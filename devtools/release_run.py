@@ -1,4 +1,4 @@
-"""Locate the production run for main, optionally retrying its failed jobs."""
+"""Locate the production run for main and optionally retry a failed or cancelled release."""
 
 import argparse
 import subprocess
@@ -8,14 +8,28 @@ from . import release_status as release
 
 
 def select_run(retry):
-    run = release.current_run(release.github("commits/main")["sha"])
+    state = release.release_state()
+    run = release.current_run(state)
     if not run:
         raise RuntimeError("No production CI run found for main. Check Actions before retrying.")
     if retry:
-        if run.get("conclusion") != "failure":
-            raise RuntimeError(f"Expected a failed run. Check {run['html_url']}")
+        args = [str(run["id"])]
+        if run.get("conclusion") == "failure":
+            args.append("--failed")
+        elif run.get("conclusion") == "cancelled":
+            # A full rerun would skip an existing tag. Resume from the approved
+            # publication job and its dependents, or just finish if v1 already moved.
+            if state.unfinished_tag:
+                name = "Publish GitHub release and v1" if state.tags.get("v1") == state.fixed else "Publish"
+                jobs = release.github(f"actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+                job = next((j for j in jobs if j["name"] == name), None)
+                if not job:
+                    raise RuntimeError(f"Cannot find {name} in {run['html_url']}")
+                args = ["--job", str(job["id"])]
+        else:
+            raise RuntimeError(f"Expected a failed or cancelled run. Check {run['html_url']}")
         repo = release.REPO.removeprefix("repos/")
-        subprocess.run(["gh", "run", "rerun", str(run["id"]), "--failed", "--repo", repo], check=True)
+        subprocess.run(["gh", "run", "rerun", *args, "--repo", repo], check=True)
         print(run["html_url"])
     else:
         print(run["id"])
