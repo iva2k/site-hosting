@@ -354,7 +354,7 @@ Decided the same day: whatever people or agents run in this repo is a poe task, 
 
 ## Todo
 
-### [Sprint21] Releases: a new version on `main` is the request, and one approval releases it
+### [Sprint21 2027-0101] Releases: a new version on `main` is the request, and one approval releases it
 
 Asked 2027-01-01 by the user. Today a release is a `[HUMAN]` task with a long command, ticked before it has happened. The job moves `v1` and the version tag before it asks for the approval, which covers only PyPI, and the steps for the servers afterwards are prose that gets forgotten. Afterwards no release has a task of its own: the version number asks for it, and GitHub knows its state. The pull request that finishes this sprint sets the version to 1.6.0, so that the release that ships it is also the first one made this way.
 
